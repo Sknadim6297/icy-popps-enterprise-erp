@@ -39,7 +39,9 @@
                   <select id="m6-vid-select" class="control" style="height: 32px; width: auto; font-weight: 700;" onchange="switchCartVehicle(this.value)">
                     <option value="">No cart vehicles registered</option>
                   </select>
-                  <button type="button" class="btn btn-sm btn-outline" onclick="openModal('register-cart-modal')"><i data-lucide="plus" style="width: 13px; height: 13px;"></i> Register Cart</button>
+                  <button type="button" class="btn btn-sm btn-outline" onclick="openRegisterCartModal()"><i data-lucide="plus" style="width: 13px; height: 13px;"></i> Register Cart</button>
+                  <button type="button" class="btn btn-sm btn-outline" id="m6-edit-cart-btn" onclick="openEditCartModal()"><i data-lucide="pencil" style="width: 13px; height: 13px;"></i> Edit Cart</button>
+                  <button type="button" class="btn btn-sm btn-danger-outline" id="m6-deactivate-cart-btn" onclick="deactivateSelectedCart()"><i data-lucide="circle-slash" style="width: 13px; height: 13px;"></i> Deactivate Cart</button>
                   <button type="button" class="btn btn-sm btn-amber" onclick="openCartAllocateModal()"><i data-lucide="package-plus" style="width: 13px; height: 13px;"></i> Allocate Frozen Stock</button>
                   <button type="button" class="btn btn-sm btn-sky" id="m6-open-shift-btn" onclick="openCartShiftModal()"><i data-lucide="play" style="width: 13px; height: 13px;"></i> Open Shift</button>
                   <button class="btn btn-sm btn-success" id="m6-settle-btn" onclick="openCartSettleModal()"><i data-lucide="check-circle-2" style="width: 13px; height: 13px;"></i> Settle Shift (Cart Only)</button>

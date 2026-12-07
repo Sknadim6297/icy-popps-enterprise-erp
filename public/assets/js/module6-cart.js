@@ -440,11 +440,11 @@
       const body = document.getElementById('cart-shift-detail-body');
       const corrections = data.settlement_corrections || [];
       const firstCorrection = corrections[0];
-      const originalCash = Number(firstCorrection?.original_cash_brought ?? shift.cash_brought ?? 0);
-      const originalBank = Number(firstCorrection?.original_bank_credited ?? shift.bank_credited ?? 0);
-      const originalCashVar = Number(firstCorrection?.original_cash_variance ?? shift.cash_variance ?? 0);
-      const originalUpiVar = Number(firstCorrection?.original_upi_variance ?? shift.upi_variance ?? 0);
-      const originalTotalVar = Number(firstCorrection?.original_total_variance ?? shift.total_variance ?? 0);
+      const originalCash = Number(shift.original_cash_brought ?? firstCorrection?.original_cash_brought ?? shift.cash_brought ?? 0);
+      const originalBank = Number(shift.original_bank_credited ?? firstCorrection?.original_bank_credited ?? shift.bank_credited ?? 0);
+      const originalCashVar = Number(shift.original_cash_variance ?? firstCorrection?.original_cash_variance ?? shift.cash_variance ?? 0);
+      const originalUpiVar = Number(shift.original_upi_variance ?? firstCorrection?.original_upi_variance ?? shift.upi_variance ?? 0);
+      const originalTotalVar = Number(shift.original_total_variance ?? firstCorrection?.original_total_variance ?? shift.total_variance ?? 0);
       const revenue = Number(shift.sale_amount || 0);
       const cogs = Number(shift.cogs_amount || 0);
       const grossProfit = revenue - cogs;
@@ -492,6 +492,8 @@
         ['Cash variance · effective', this.varianceText(shift.cash_variance), this.varianceClass(shift.cash_variance)],
         ['UPI variance · effective', this.varianceText(shift.upi_variance), this.varianceClass(shift.upi_variance)],
         ['Combined variance · effective', this.varianceText(shift.total_variance), this.varianceClass(shift.total_variance)],
+        ['Original recorded cash variance', this.varianceText(originalCashVar), `${this.varianceClass(originalCashVar)} m6-history-value`],
+        ['Original recorded UPI variance', this.varianceText(originalUpiVar), `${this.varianceClass(originalUpiVar)} m6-history-value`],
         ['Original recorded combined variance', this.varianceText(originalTotalVar), `${this.varianceClass(originalTotalVar)} m6-history-value`],
       ];
       const info = [
@@ -867,14 +869,57 @@
     });
   };
 
+  window.openRegisterCartModal = function () {
+    document.getElementById('register-cart-title').textContent = 'Register Cart / Vehicle (VID)';
+    document.getElementById('cart-edit-id').value = '';
+    document.getElementById('cart-vid').value = '';
+    document.getElementById('cart-name').value = '';
+    document.getElementById('cart-operator').value = '';
+    document.getElementById('cart-phone').value = '';
+    document.getElementById('cart-route').value = '';
+    document.getElementById('cart-capacity').value = '432';
+    document.getElementById('cart-reg-confirm').textContent = 'Register Cart';
+    openModal('register-cart-modal');
+  };
+
+  window.openEditCartModal = function () {
+    const cart = (M6.payload?.carts || []).find((item) => String(item.id) === String(M6.activeCartId));
+    if (!cart) { toast('Cart Required', 'Select an active cart first.', 'warn'); return; }
+    document.getElementById('register-cart-title').textContent = 'Edit Cart / Vehicle';
+    document.getElementById('cart-edit-id').value = String(cart.id);
+    document.getElementById('cart-vid').value = cart.vid || '';
+    document.getElementById('cart-name').value = cart.name || '';
+    document.getElementById('cart-operator').value = cart.operator_name || '';
+    document.getElementById('cart-phone').value = cart.contact_phone || '';
+    document.getElementById('cart-route').value = cart.route_zone || '';
+    document.getElementById('cart-capacity').value = String(cart.capacity_pcs || 432);
+    document.getElementById('cart-warehouse').value = String(cart.warehouse_id || '');
+    document.getElementById('cart-reg-confirm').textContent = 'Save Cart Changes';
+    openModal('register-cart-modal');
+  };
+
+  window.deactivateSelectedCart = async function () {
+    const cart = (M6.payload?.carts || []).find((item) => String(item.id) === String(M6.activeCartId));
+    if (!cart) { toast('Cart Required', 'Select a cart first.', 'warn'); return; }
+    if (!window.confirm(`Deactivate ${cart.vid}? The cart must have no active shift or available stock.`)) return;
+    try {
+      const data = await M6.api(`/inventory/carts/${cart.id}`, { method: 'DELETE' });
+      M6.payload = { ...M6.payload, ...data.payload, permissions: M6.permissions };
+      M6.activeCartId = null;
+      M6.syncHeader(); M6.render();
+      toast('Cart Deactivated', data.message || 'Cart deactivated.', 'ok');
+    } catch (err) { toast('Deactivation Failed', err.message, 'warn'); }
+  };
+
   window.handleRegisterCart = async function (e) {
     e.preventDefault();
     if (M6.busy.reg) return;
     if (!M6.sticky.reg) M6.sticky.reg = M6.uuid('reg');
     M6.setBusy('reg', 'cart-reg-confirm', true);
+    const editId = document.getElementById('cart-edit-id')?.value;
     try {
-      const data = await M6.api('/inventory/carts', {
-        method: 'POST',
+      const data = await M6.api(editId ? `/inventory/carts/${editId}` : '/inventory/carts', {
+        method: editId ? 'PUT' : 'POST',
         body: JSON.stringify({
           vid: document.getElementById('cart-vid')?.value?.trim(),
           name: document.getElementById('cart-name')?.value?.trim(),
@@ -889,14 +934,13 @@
       M6.sticky.reg = null;
       M6.payload = { ...M6.payload, ...data.payload, permissions: M6.permissions };
       if (data.data?.id) M6.activeCartId = data.data.id;
-      M6.syncHeader();
-      M6.render();
-      toast('Cart Registered', data.message || 'VID created.', 'ok');
+      M6.syncHeader(); M6.render();
+      toast(editId ? 'Cart Updated' : 'Cart Registered', data.message || 'Cart saved.', 'ok');
       if (typeof closeModal === 'function') closeModal('register-cart-modal');
     } catch (err) {
-      toast('Register Failed', err.message, 'warn');
+      toast(editId ? 'Update Failed' : 'Register Failed', err.message, 'warn');
     } finally {
-      M6.setBusy('reg', 'cart-reg-confirm', false, 'Register Cart');
+      M6.setBusy('reg', 'cart-reg-confirm', false, editId ? 'Save Cart Changes' : 'Register Cart');
     }
   };
 
@@ -1154,8 +1198,8 @@
     const detail = M6.currentShiftDetail?.shift?.id === shiftSummary?.id ? M6.currentShiftDetail : null;
     const shift = detail?.shift || shiftSummary;
     const firstCorrection = detail?.settlement_corrections?.[0];
-    const originalCash = firstCorrection?.original_cash_brought ?? shift.cash_brought ?? 0;
-    const originalBank = firstCorrection?.original_bank_credited ?? shift.bank_credited ?? 0;
+    const originalCash = shift.original_cash_brought ?? firstCorrection?.original_cash_brought ?? shift.cash_brought ?? 0;
+    const originalBank = shift.original_bank_credited ?? firstCorrection?.original_bank_credited ?? shift.bank_credited ?? 0;
     const expectedCash = Number(shift.cash_sale_amount || 0);
     const expectedUpi = Number(shift.upi_sale_amount || 0);
     M6.sticky.correct = M6.uuid('correct');

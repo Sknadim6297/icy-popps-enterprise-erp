@@ -371,6 +371,53 @@ class CartFieldSalesE2ETest extends TestCase
         ])->assertStatus(422);
     }
 
+    public function test_cart_management_capacity_and_missing_reason_guards(): void
+    {
+        $a = $this->registerTestCart('QA-CART-A');
+        $b = $this->registerTestCart('QA-CART-B');
+
+        $this->actingAs($this->owner)->putJson('/inventory/carts/'.$a->id, [
+            'vid' => 'QA-CART-A-EDIT',
+            'name' => 'Edited QA Cart',
+            'warehouse_id' => $this->warehouse->id,
+            'operator_name' => 'Edited Operator',
+            'route_zone' => 'Edited Route',
+            'capacity_pcs' => 700,
+        ])->assertOk();
+        $this->assertSame('QA-CART-A-EDIT', $a->fresh()->vid);
+
+        $this->actingAs($this->owner)->postJson('/inventory/carts/allocate', [
+            'cart_id' => $a->id,
+            'frozen_zone_stock_id' => $this->zone->id,
+            'qty_pcs' => 100,
+            'idempotency_key' => 'guard-alloc-100',
+        ])->assertOk();
+
+        $layerId = (int) CartStockLayer::query()->where('cart_id', $a->id)->value('id');
+        $this->actingAs($this->owner)->postJson('/inventory/carts/loss', [
+            'cart_id' => $a->id,
+            'cart_stock_layer_id' => $layerId,
+            'qty_pcs' => 5,
+            'operation_type' => 'MISSING',
+            'notes' => '',
+            'idempotency_key' => 'missing-no-reason',
+        ])->assertStatus(422);
+
+        $b->capacity_pcs = 10;
+        $b->save();
+        $this->actingAs($this->owner)->postJson('/inventory/carts/transfer', [
+            'cart_id' => $a->id,
+            'destination_cart_id' => $b->id,
+            'cart_stock_layer_id' => $layerId,
+            'qty_pcs' => 36,
+            'idempotency_key' => 'transfer-capacity-guard',
+        ])->assertStatus(422);
+
+        $this->actingAs($this->owner)->deleteJson('/inventory/carts/'.$b->id)->assertOk();
+        $this->assertFalse((bool) $b->fresh()->is_active);
+        $this->assertSame(100, $a->livePcs());
+    }
+
     public function test_payload_empty_cart_state_and_permissions(): void
     {
         $res = $this->actingAs($this->owner)->getJson('/inventory/cart-payload');

@@ -136,7 +136,7 @@
 
   <div id="register-cart-modal" class="modal-backdrop">
     <div class="modal-box">
-      <div class="card-header"><div class="card-title">Register Cart / Vehicle (VID)</div><button class="btn btn-xs btn-outline" onclick="closeModal('register-cart-modal')">✕</button></div>
+      <div class="card-header"><div class="card-title" id="register-cart-title">Register Cart / Vehicle (VID)</div><button class="btn btn-xs btn-outline" onclick="closeModal('register-cart-modal')">✕</button></div>
       <form class="card-body" onsubmit="handleRegisterCart(event)" style="display: flex; flex-direction: column; gap: 11px;">
         <div class="form-grid">
           <div class="form-group"><label class="form-label">Unique VID</label><input type="text" id="cart-vid" class="control" placeholder="SPV-KOL-IP001" required maxlength="40" /></div>
@@ -151,6 +151,7 @@
           <div class="form-group"><label class="form-label">Capacity (pcs)</label><input type="number" id="cart-capacity" class="control num" min="36" value="432" required /></div>
         </div>
         <div class="form-group"><label class="form-label">Warehouse</label><select id="cart-warehouse" class="control" required></select></div>
+        <input type="hidden" id="cart-edit-id" />
         <div style="display: flex; justify-content: flex-end; gap: 8px;"><button type="button" class="btn btn-outline" onclick="closeModal('register-cart-modal')">Cancel</button><button type="submit" id="cart-reg-confirm" class="btn btn-primary">Register Cart</button></div>
       </form>
     </div>

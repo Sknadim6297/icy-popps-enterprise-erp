@@ -179,13 +179,16 @@ class CartFieldSalesService
                 ->where('cart_shift_id', $shift->id)
                 ->orderBy('id')
                 ->get()
-                ->map(fn (CartShiftSettlementCorrection $c) => [
+                ->map(function (CartShiftSettlementCorrection $c) use ($shift) {
+                    $baseline = $this->historicalBaselineForCorrection($shift, $c);
+
+                    return [
                     'correction_number' => $c->correction_number,
-                    'original_cash_brought' => (float) $c->original_cash_brought,
-                    'original_bank_credited' => (float) $c->original_bank_credited,
-                    'original_cash_variance' => (float) $c->original_cash_variance,
-                    'original_upi_variance' => (float) $c->original_upi_variance,
-                    'original_total_variance' => (float) $c->original_total_variance,
+                    'original_cash_brought' => $baseline['cash_brought'],
+                    'original_bank_credited' => $baseline['bank_credited'],
+                    'original_cash_variance' => $baseline['cash_variance'],
+                    'original_upi_variance' => $baseline['upi_variance'],
+                    'original_total_variance' => $baseline['total_variance'],
                     'corrected_cash_brought' => (float) $c->corrected_cash_brought,
                     'corrected_bank_credited' => (float) $c->corrected_bank_credited,
                     'corrected_cash_variance' => (float) $c->corrected_cash_variance,
@@ -195,9 +198,60 @@ class CartFieldSalesService
                     'corrected_by' => User::query()->whereKey($c->corrected_by)->value('name'),
                     'corrected_at' => optional($c->corrected_at)->toDateTimeString(),
                     'notes' => $c->notes,
-                ])->values()->all(),
+                    ];
+                })->values()->all(),
             'read_only' => $shift->status === 'settled',
         ];
+    }
+
+    public function updateCart(Cart $cart, array $data, User $user): Cart
+    {
+        $vid = strtoupper(trim((string) ($data['vid'] ?? '')));
+        if ($vid === '') {
+            throw ValidationException::withMessages(['vid' => 'VID is required.']);
+        }
+        if (Cart::query()->where('vid', $vid)->whereKeyNot($cart->id)->exists()) {
+            throw ValidationException::withMessages(['vid' => 'VID already exists.']);
+        }
+
+        $capacity = max(1, (int) ($data['capacity_pcs'] ?? $cart->capacity_pcs));
+        $currentStock = (int) CartStockLayer::query()->where('cart_id', $cart->id)->sum('qty_pcs');
+        if ($capacity < $currentStock) {
+            throw ValidationException::withMessages(['capacity_pcs' => 'Capacity cannot be below current cart stock.']);
+        }
+
+        $cart->fill([
+            'vid' => $vid,
+            'name' => trim((string) $data['name']),
+            'warehouse_id' => (int) $data['warehouse_id'],
+            'route_zone' => $data['route_zone'] ?? null,
+            'capacity_pcs' => $capacity,
+            'operator_name' => trim((string) ($data['operator_name'] ?? '')),
+            'contact_phone' => $data['contact_phone'] ?? null,
+        ]);
+        $cart->save();
+        $this->audit->log('cart.update', "Updated cart {$cart->vid}", $cart, 'cart-field-sales');
+
+        return $cart->fresh();
+    }
+
+    public function deactivateCart(Cart $cart, User $user): Cart
+    {
+        $openShift = CartShift::query()->where('cart_id', $cart->id)->where('status', 'open')->exists();
+        $available = (int) CartStockLayer::query()->where('cart_id', $cart->id)->where('qty_pcs', '>', 0)->sum('qty_pcs');
+        if ($openShift) {
+            throw ValidationException::withMessages(['cart_id' => 'Cart with an active shift cannot be deactivated.']);
+        }
+        if ($available > 0) {
+            throw ValidationException::withMessages(['cart_id' => 'Cart with available stock cannot be deactivated.']);
+        }
+
+        $cart->is_active = false;
+        $cart->status = 'inactive';
+        $cart->save();
+        $this->audit->log('cart.deactivate', "Deactivated cart {$cart->vid}", $cart, 'cart-field-sales');
+
+        return $cart->fresh();
     }
 
     public function registerCart(array $data, User $user): Cart
@@ -822,13 +876,29 @@ class CartFieldSalesService
                     throw ValidationException::withMessages(['cart_shift_id' => 'Only settled shifts can receive financial corrections.']);
                 }
 
-                $originalCash = (float) $shift->cash_brought;
-                $originalBank = (float) $shift->bank_credited;
-                $originalCashVar = (float) $shift->cash_variance;
-                $originalUpiVar = (float) $shift->upi_variance;
-                $originalTotalVar = (float) $shift->total_variance;
+                $firstCorrection = CartShiftSettlementCorrection::query()
+                    ->where('cart_shift_id', $shift->id)
+                    ->orderBy('id')
+                    ->first();
 
-                if (abs($originalCash - $correctedCash) < 0.00001 && abs($originalBank - $correctedBank) < 0.00001) {
+                if ($firstCorrection) {
+                    $baseline = $this->historicalBaselineForCorrection($shift, $firstCorrection);
+                    $originalCash = $baseline['cash_brought'];
+                    $originalBank = $baseline['bank_credited'];
+                    $originalCashVar = $baseline['cash_variance'];
+                    $originalUpiVar = $baseline['upi_variance'];
+                    $originalTotalVar = $baseline['total_variance'];
+                } else {
+                    $originalCash = (float) $shift->cash_brought;
+                    $originalBank = (float) $shift->bank_credited;
+                    $originalCashVar = round($originalCash - (float) $shift->opening_cash - (float) $shift->cash_sale_amount, 2);
+                    $originalUpiVar = round($originalBank - (float) $shift->upi_sale_amount, 2);
+                    $originalTotalVar = round($originalCashVar + $originalUpiVar, 2);
+                }
+
+                $effectiveCash = (float) $shift->cash_brought;
+                $effectiveBank = (float) $shift->bank_credited;
+                if (abs($effectiveCash - $correctedCash) < 0.00001 && abs($effectiveBank - $correctedBank) < 0.00001) {
                     throw ValidationException::withMessages([
                         'corrected_cash_brought' => 'Corrected amounts match the current settlement — no financial change to post.',
                     ]);
@@ -1056,8 +1126,15 @@ class CartFieldSalesService
 
                 $src = Cart::query()->whereKey($data['cart_id'])->lockForUpdate()->firstOrFail();
                 $dst = Cart::query()->whereKey($data['destination_cart_id'])->lockForUpdate()->firstOrFail();
+                if (! $src->is_active) {
+                    throw ValidationException::withMessages(['cart_id' => 'Source cart inactive.']);
+                }
                 if (! $dst->is_active) {
                     throw ValidationException::withMessages(['destination_cart_id' => 'Destination cart inactive.']);
+                }
+                $destinationStock = (int) CartStockLayer::query()->where('cart_id', $dst->id)->sum('qty_pcs');
+                if ($destinationStock + $qty > (int) $dst->capacity_pcs) {
+                    throw ValidationException::withMessages(['qty_pcs' => 'Transfer exceeds destination cart capacity.']);
                 }
                 $layer = CartStockLayer::query()->whereKey($data['cart_stock_layer_id'])->lockForUpdate()->firstOrFail();
                 if ((int) $layer->cart_id !== (int) $src->id || $qty > (int) $layer->qty_pcs) {
@@ -1320,6 +1397,32 @@ class CartFieldSalesService
         ];
     }
 
+    protected function historicalBaselineForCorrection(CartShift $shift, ?CartShiftSettlementCorrection $correction = null): array
+    {
+        $first = $correction
+            ? CartShiftSettlementCorrection::query()->where('cart_shift_id', $shift->id)->orderBy('id')->first()
+            : null;
+
+        if (! $first) {
+            $originalCash = (float) $shift->cash_brought;
+            $originalBank = (float) $shift->bank_credited;
+        } else {
+            $originalCash = (float) $first->original_cash_brought;
+            $originalBank = (float) $first->original_bank_credited;
+        }
+
+        $originalCashVar = round($originalCash - (float) $shift->opening_cash - (float) $shift->cash_sale_amount, 2);
+        $originalUpiVar = round($originalBank - (float) $shift->upi_sale_amount, 2);
+
+        return [
+            'cash_brought' => $originalCash,
+            'bank_credited' => $originalBank,
+            'cash_variance' => $originalCashVar,
+            'upi_variance' => $originalUpiVar,
+            'total_variance' => round($originalCashVar + $originalUpiVar, 2),
+        ];
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -1331,6 +1434,11 @@ class CartFieldSalesService
         $cashVar = $collectionEntered ? (float) $shift->cash_variance : null;
         $upiVar = $collectionEntered ? (float) $shift->upi_variance : null;
         $totVar = $collectionEntered ? (float) $shift->total_variance : null;
+        $firstCorrection = CartShiftSettlementCorrection::query()
+            ->where('cart_shift_id', $shift->id)
+            ->orderBy('id')
+            ->first();
+        $originalBaseline = $this->historicalBaselineForCorrection($shift, $firstCorrection);
         if ($collectionEntered && $shift->status === 'settled' && $upiVar == 0.0 && $totVar == 0.0 && abs((float) $shift->cash_variance) > 0) {
             // Recompute display from saved collection vs sales for older rows that only stored cash_variance.
             $cashVar = round((float) $actualCash - (float) $shift->cash_sale_amount, 2);
@@ -1370,6 +1478,11 @@ class CartFieldSalesService
             'cash_variance' => $cashVar,
             'upi_variance' => $upiVar,
             'total_variance' => $totVar,
+            'original_cash_brought' => $firstCorrection ? $originalBaseline['cash_brought'] : null,
+            'original_bank_credited' => $firstCorrection ? $originalBaseline['bank_credited'] : null,
+            'original_cash_variance' => $firstCorrection ? $originalBaseline['cash_variance'] : null,
+            'original_upi_variance' => $firstCorrection ? $originalBaseline['upi_variance'] : null,
+            'original_total_variance' => $firstCorrection ? $originalBaseline['total_variance'] : null,
             'status' => $shift->status,
             'opened_at' => optional($shift->opened_at)->toDateTimeString(),
             'settled_at' => optional($shift->settled_at)->toDateTimeString(),

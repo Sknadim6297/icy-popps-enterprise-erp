@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Erp\ModuleController;
 use App\Http\Controllers\Inventory\FreezerController;
 use App\Http\Controllers\Inventory\CartFieldSalesController;
+use App\Http\Controllers\Inventory\CounterPosController;
 use App\Http\Controllers\Inventory\FrozenWarehouseController;
 use App\Http\Controllers\Inventory\GrnController;
 use App\Http\Controllers\Master\MasterDataController;
@@ -77,6 +78,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/cart-payload', [CartFieldSalesController::class, 'modulePayload'])->name('cart-payload');
         Route::get('/carts/shifts/{shift}', [CartFieldSalesController::class, 'shiftDetail'])->name('carts.shifts.show');
         Route::post('/carts', [CartFieldSalesController::class, 'store'])->name('carts.store');
+        Route::put('/carts/{cart}', [CartFieldSalesController::class, 'update'])->name('carts.update');
+        Route::delete('/carts/{cart}', [CartFieldSalesController::class, 'deactivate'])->name('carts.deactivate');
         Route::post('/carts/allocate', [CartFieldSalesController::class, 'allocate'])->name('carts.allocate');
         Route::post('/carts/shifts/open', [CartFieldSalesController::class, 'openShift'])->name('carts.shifts.open');
         Route::post('/carts/sales', [CartFieldSalesController::class, 'sale'])->name('carts.sales');
@@ -85,6 +88,19 @@ Route::middleware('auth')->group(function () {
         Route::post('/carts/shifts/settle', [CartFieldSalesController::class, 'settle'])->name('carts.shifts.settle');
         Route::post('/carts/shifts/correct-settlement', [CartFieldSalesController::class, 'correctSettlement'])->name('carts.shifts.correct');
         Route::post('/carts/transfer', [CartFieldSalesController::class, 'transfer'])->name('carts.transfer');
+
+        Route::get('/pos/payload', [CounterPosController::class, 'payload'])->name('pos.payload');
+        Route::post('/pos/counters', [CounterPosController::class, 'storeCounter'])->name('pos.counters.store');
+        Route::put('/pos/counters/{counter}', [CounterPosController::class, 'updateCounter'])->name('pos.counters.update');
+        Route::delete('/pos/counters/{counter}', [CounterPosController::class, 'deactivateCounter'])->name('pos.counters.deactivate');
+        Route::post('/pos/counters/{counter}/activate', [CounterPosController::class, 'activateCounter'])->name('pos.counters.activate');
+        Route::post('/pos/shifts/open', [CounterPosController::class, 'openShift'])->name('pos.shifts.open');
+        Route::post('/pos/shifts/close', [CounterPosController::class, 'closeShift'])->name('pos.shifts.close');
+        Route::post('/pos/checkout', [CounterPosController::class, 'checkout'])->name('pos.checkout');
+        Route::post('/pos/sales/{sale}/discount-approval', [CounterPosController::class, 'approveDiscount'])->name('pos.sales.discount-approval');
+        Route::get('/pos/sales/{sale}', [CounterPosController::class, 'showSale'])->name('pos.sales.show');
+        Route::post('/pos/sales/{sale}/returns', [CounterPosController::class, 'returnSale'])->name('pos.sales.returns');
+        Route::get('/pos/invoices/{sale}/print', [CounterPosController::class, 'printInvoice'])->name('pos.invoices.print');
     });
 
     Route::prefix('master')->name('master.')->group(function () {

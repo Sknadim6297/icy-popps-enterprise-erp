@@ -249,6 +249,7 @@ const PCS_PER_PACKET = 36;
       closeUserMenu();
       toggleSidebar(false);
       refreshAll();
+      if (modKey === 'mod7' && window.CounterPOS) window.CounterPOS.boot();
       if (window.lucide) lucide.createIcons();
     }
 
@@ -1885,7 +1886,6 @@ const PCS_PER_PACKET = 36;
       renderModule4();
       renderModule5();
       renderModule6();
-      renderPOS();
       renderModule8();
       renderModule9();
       renderModule10();

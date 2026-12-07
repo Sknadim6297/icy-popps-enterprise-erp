@@ -4,6 +4,8 @@ namespace App\Services\Inventory;
 
 use App\Enums\FreezingBatchStatus;
 use App\Models\Franchise;
+use App\Models\CartStockLayer;
+use App\Models\CartStockOperation;
 use App\Models\Freezer;
 use App\Models\FreezingBatch;
 use App\Models\FrozenDispatch;
@@ -533,24 +535,27 @@ class FrozenWarehouseService
     {
         $layers = $this->initialLayers($zone);
 
-        $dispatchIds = FrozenDispatch::query()
-            ->where('frozen_zone_stock_id', $zone->id)
-            ->pluck('id');
-
-        if ($dispatchIds->isEmpty()) {
-            return array_values(array_filter($layers, fn (array $l) => $l['remaining_pcs'] > 0));
-        }
-
+        $dispatchIds = FrozenDispatch::query()->where('frozen_zone_stock_id', $zone->id)->pluck('id');
+        $cartOperationIds = CartStockOperation::query()->where('frozen_zone_stock_id', $zone->id)->where('operation_type', 'RETURN')->pluck('id');
         $movements = StockMovement::query()
-            ->where('reference_type', FrozenDispatch::class)
-            ->whereIn('reference_id', $dispatchIds)
-            ->whereIn('type', ['frozen_franchise_out', 'frozen_melt_writeoff', 'frozen_phys_adjust'])
+            ->where(function ($query) use ($dispatchIds, $cartOperationIds) {
+                $query->where(function ($dispatches) use ($dispatchIds) {
+                    $dispatches->where('reference_type', FrozenDispatch::class)
+                        ->whereIn('reference_id', $dispatchIds)
+                        ->whereIn('type', ['frozen_franchise_out', 'frozen_melt_writeoff', 'frozen_phys_adjust', 'frozen_cart_out', 'frozen_pos_out', 'frozen_pos_return']);
+                })->orWhere(function ($returns) use ($cartOperationIds) {
+                    $returns->where('reference_type', CartStockOperation::class)
+                        ->whereIn('reference_id', $cartOperationIds)
+                        ->where('type', 'cart_return_to_frozen');
+                });
+            })
+            ->with('reference')
             ->orderBy('id')
             ->get();
 
         foreach ($movements as $movement) {
             $qty = (int) $movement->qty_pcs;
-            if ($movement->type === 'frozen_franchise_out') {
+            if (in_array($movement->type, ['frozen_franchise_out', 'frozen_cart_out', 'frozen_pos_out'], true)) {
                 $this->consumeLayersInPlace($layers, abs($qty), allowExpired: false, expiredFirst: false);
             } elseif ($movement->type === 'frozen_melt_writeoff') {
                 $this->consumeLayersInPlace($layers, abs($qty), allowExpired: true, expiredFirst: true);
@@ -570,6 +575,27 @@ class FrozenWarehouseService
                         'source_batch_code' => null,
                     ];
                 }
+            } elseif (in_array($movement->type, ['frozen_pos_return', 'cart_return_to_frozen'], true) && $qty > 0) {
+                $reference = $movement->reference;
+                $sourceLayer = $movement->type === 'frozen_pos_return'
+                    ? null
+                    : CartStockLayer::query()->find($reference?->cart_stock_layer_id);
+                $batchId = $movement->type === 'frozen_pos_return'
+                    ? $reference?->freezing_batch_id
+                    : $sourceLayer?->freezing_batch_id;
+                $batchNumber = $movement->type === 'frozen_pos_return'
+                    ? $reference?->batch_number
+                    : $sourceLayer?->freezing_batch_number;
+                foreach ($layers as &$layer) {
+                    $matches = $batchId
+                        ? (int) ($layer['batch_id'] ?? 0) === (int) $batchId
+                        : (($layer['batch_number'] ?? null) === $batchNumber);
+                    if ($matches) {
+                        $layer['remaining_pcs'] = min((int) $layer['original_pcs'], (int) $layer['remaining_pcs'] + $qty);
+                        break;
+                    }
+                }
+                unset($layer);
             }
         }
 

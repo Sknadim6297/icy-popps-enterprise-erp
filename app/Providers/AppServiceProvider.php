@@ -3,12 +3,14 @@
 namespace App\Providers;
 
 use App\Models\Cart;
+use App\Models\Counter;
 use App\Models\Freezer;
 use App\Models\FrozenZoneStock;
 use App\Models\GrnReceipt;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Policies\CartPolicy;
+use App\Policies\CounterPolicy;
 use App\Policies\FreezerPolicy;
 use App\Policies\FrozenZoneStockPolicy;
 use App\Policies\GrnReceiptPolicy;
@@ -32,5 +34,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Freezer::class, FreezerPolicy::class);
         Gate::policy(FrozenZoneStock::class, FrozenZoneStockPolicy::class);
         Gate::policy(Cart::class, CartPolicy::class);
+        Gate::policy(Counter::class, CounterPolicy::class);
     }
 }

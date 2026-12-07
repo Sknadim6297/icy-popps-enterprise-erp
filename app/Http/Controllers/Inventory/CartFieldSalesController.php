@@ -68,6 +68,38 @@ class CartFieldSalesController extends Controller
         ], 201);
     }
 
+    public function update(Request $request, Cart $cart): JsonResponse
+    {
+        $this->authorize('register', Cart::class);
+        $data = $request->validate([
+            'vid' => ['required', 'string', 'max:40'],
+            'name' => ['required', 'string', 'max:120'],
+            'warehouse_id' => ['required', 'integer', 'exists:warehouses,id'],
+            'operator_name' => ['required', 'string', 'max:120'],
+            'contact_phone' => ['nullable', 'string', 'max:32'],
+            'route_zone' => ['nullable', 'string', 'max:120'],
+            'capacity_pcs' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $cart = $this->carts->updateCart($cart, $data, $request->user());
+
+        return response()->json([
+            'message' => "Cart {$cart->vid} updated",
+            'data' => ['id' => $cart->id, 'vid' => $cart->vid],
+            'payload' => $this->carts->payload($cart->id),
+        ]);
+    }
+
+    public function deactivate(Request $request, Cart $cart): JsonResponse
+    {
+        $this->authorize('register', Cart::class);
+        $cart = $this->carts->deactivateCart($cart, $request->user());
+
+        return response()->json([
+            'message' => "Cart {$cart->vid} deactivated",
+            'payload' => $this->carts->payload($cart->id),
+        ]);
+    }
+
     public function allocate(Request $request): JsonResponse
     {
         $this->authorize('allocate', Cart::class);
@@ -156,7 +188,7 @@ class CartFieldSalesController extends Controller
             'cart_stock_layer_id' => ['required', 'integer', 'exists:cart_stock_layers,id'],
             'qty_pcs' => ['required', 'integer', 'min:1'],
             'operation_type' => ['required', 'in:MELT,DAMAGE,MISSING'],
-            'notes' => ['nullable', 'string'],
+            'notes' => ['required_if:operation_type,MISSING', 'nullable', 'string', 'max:500'],
             'idempotency_key' => ['required', 'string', 'max:64'],
         ]);
         $op = $this->carts->writeoffLoss($data, $request->user());
@@ -221,13 +253,18 @@ class CartFieldSalesController extends Controller
         ]);
         $correction = $this->carts->correctSettlement($data, $request->user());
         $shift = $correction->shift()->firstOrFail();
+        $detail = $this->carts->shiftDetail((int) $shift->id);
+        $historical = $detail['shift'];
 
         return response()->json([
             'message' => "Settlement correction {$correction->correction_number} saved. Inventory unchanged; GL/payroll deferred.",
             'data' => [
                 'correction_number' => $correction->correction_number,
-                'original_cash_brought' => (float) $correction->original_cash_brought,
-                'original_bank_credited' => (float) $correction->original_bank_credited,
+                'original_cash_brought' => (float) ($historical['original_cash_brought'] ?? $correction->original_cash_brought),
+                'original_bank_credited' => (float) ($historical['original_bank_credited'] ?? $correction->original_bank_credited),
+                'original_cash_variance' => (float) ($historical['original_cash_variance'] ?? $correction->original_cash_variance),
+                'original_upi_variance' => (float) ($historical['original_upi_variance'] ?? $correction->original_upi_variance),
+                'original_total_variance' => (float) ($historical['original_total_variance'] ?? $correction->original_total_variance),
                 'corrected_cash_brought' => (float) $correction->corrected_cash_brought,
                 'corrected_bank_credited' => (float) $correction->corrected_bank_credited,
                 'corrected_cash_variance' => (float) $correction->corrected_cash_variance,
@@ -235,7 +272,7 @@ class CartFieldSalesController extends Controller
                 'corrected_total_variance' => (float) $correction->corrected_total_variance,
             ],
             'payload' => $this->carts->payload((int) $shift->cart_id),
-            'detail' => $this->carts->shiftDetail((int) $shift->id),
+            'detail' => $detail,
         ]);
     }
 

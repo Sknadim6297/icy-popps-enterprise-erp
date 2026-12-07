@@ -45,4 +45,5 @@
   <script src="{{ asset('assets/js/module4-freezer.js') }}"></script>
   <script src="{{ asset('assets/js/module5-frozen.js') }}"></script>
   <script src="{{ asset('assets/js/module6-cart.js') }}"></script>
+  <script src="{{ asset('assets/js/module7-pos.js') }}"></script>
 @endsection

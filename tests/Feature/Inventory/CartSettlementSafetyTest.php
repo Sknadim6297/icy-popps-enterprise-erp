@@ -23,6 +23,7 @@ use Database\Seeders\Phase5FrozenWarehouseSeeder;
 use Database\Seeders\Phase6CartFieldSalesSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
 
 class CartSettlementSafetyTest extends TestCase
@@ -311,6 +312,67 @@ class CartSettlementSafetyTest extends TestCase
         $detail = $this->actingAs($this->owner)->getJson('/inventory/carts/shifts/'.$shift->id)->assertOk()->json();
         $this->assertCount(1, $detail['settlement_corrections']);
         $this->assertEquals(0.0, (float) $detail['settlement_corrections'][0]['original_cash_brought']);
+    }
+
+    public function test_original_variances_remain_separate_after_correction_and_multiple_corrections(): void
+    {
+        $ctx = $this->openShiftWithSales(432, 400, 20, 500);
+
+        $this->actingAs($this->owner)->postJson('/inventory/carts/shifts/settle', [
+            'cart_shift_id' => $ctx['shift']['id'],
+            'cash_brought' => 0,
+            'bank_credited' => 0,
+            'physical_confirmed' => true,
+            'confirm_final_summary' => true,
+            'zero_collection_confirmed' => true,
+            'zero_collection_reason' => 'Collection omitted in historical fixture',
+            'variance_reason' => 'Historic collection omission',
+            'idempotency_key' => 'audit-original-settle',
+        ])->assertOk();
+
+        $shift = CartShift::query()->findOrFail($ctx['shift']['id']);
+        $beforeCart = (int) Cart::query()->findOrFail($ctx['cart']['id'])->livePcs();
+
+        $first = $this->actingAs($this->owner)->postJson('/inventory/carts/shifts/correct-settlement', [
+            'cart_shift_id' => $shift->id,
+            'corrected_cash_brought' => 6500,
+            'corrected_bank_credited' => 300,
+            'reason' => 'Collection amounts accidentally omitted during initial test settlement.',
+            'notes' => 'Manual QA verification of Module 6.',
+            'idempotency_key' => 'audit-correct-first',
+        ])->assertOk()->json('data');
+
+        $this->assertEquals(-6500.0, (float) $first['original_cash_variance']);
+        $this->assertEquals(-300.0, (float) $first['original_upi_variance']);
+        $this->assertEquals(-6800.0, (float) $first['original_total_variance']);
+        $this->assertEquals(0.0, (float) $first['corrected_cash_variance']);
+        $this->assertEquals(0.0, (float) $first['corrected_upi_variance']);
+        $this->assertEquals(0.0, (float) $first['corrected_total_variance']);
+
+        $second = $this->actingAs($this->owner)->postJson('/inventory/carts/shifts/correct-settlement', [
+            'cart_shift_id' => $shift->id,
+            'corrected_cash_brought' => 6600,
+            'corrected_bank_credited' => 300,
+            'reason' => 'Second authorized verification correction',
+            'idempotency_key' => 'audit-correct-second',
+        ])->assertOk()->json('data');
+
+        $this->assertEquals(-6500.0, (float) $second['original_cash_variance']);
+        $this->assertEquals(-300.0, (float) $second['original_upi_variance']);
+        $this->assertEquals(-6800.0, (float) $second['original_total_variance']);
+        $this->assertEquals(100.0, (float) $second['corrected_cash_variance']);
+
+        $detail = $this->actingAs($this->owner)->getJson('/inventory/carts/shifts/'.$shift->id)->assertOk()->json();
+        $this->assertEquals(-6800.0, (float) $detail['shift']['original_total_variance']);
+        $this->assertEquals(-6500.0, (float) $detail['shift']['original_cash_variance']);
+        $this->assertEquals(-300.0, (float) $detail['shift']['original_upi_variance']);
+        $this->assertEquals(100.0, (float) $detail['shift']['cash_variance']);
+        $this->assertEquals(100.0, (float) $detail['settlement_corrections'][1]['corrected_cash_variance']);
+        $this->assertSame($beforeCart, (int) Cart::query()->findOrFail($ctx['cart']['id'])->livePcs());
+
+        Artisan::call('cart:settlement-repair-snapshots', ['--shift' => $shift->shift_number]);
+        $this->assertStringContainsString('DRY-RUN mode', Artisan::output());
+        $this->assertSame(2, CartShiftSettlementCorrection::query()->where('cart_shift_id', $shift->id)->count());
     }
 
     public function test_duplicate_correction_idempotent_and_unauthorized_blocked(): void

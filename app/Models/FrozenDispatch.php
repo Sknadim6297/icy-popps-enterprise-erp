@@ -10,7 +10,7 @@ class FrozenDispatch extends Model
     protected $fillable = [
         'dispatch_number', 'action_type', 'frozen_zone_stock_id',
         'zone_code', 'product_id', 'flavor_name', 'size_name',
-        'qty_pcs', 'unit_cost', 'mrp', 'franchise_id', 'cart_id',
+        'qty_pcs', 'unit_cost', 'mrp', 'franchise_id', 'cart_id', 'freezing_batch_id', 'batch_number', 'source_batch_code', 'expiry_date',
         'created_by', 'idempotency_key', 'notes',
     ];
 
@@ -19,6 +19,7 @@ class FrozenDispatch extends Model
         return [
             'unit_cost' => 'decimal:4',
             'mrp' => 'decimal:2',
+            'expiry_date' => 'date',
         ];
     }
 
