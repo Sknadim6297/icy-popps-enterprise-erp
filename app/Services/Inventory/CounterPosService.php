@@ -411,7 +411,7 @@ class CounterPosService
             return DB::transaction(function () use ($sale, $data, $user, $hash) {
                 $existing = PosSaleReturn::query()->where('idempotency_key', $data['idempotency_key'])->lockForUpdate()->first();
                 if ($existing) {
-                    if (! hash_equals($existing->payload_hash, $hash)) {
+                    if ((int) $existing->pos_sale_id !== (int) $sale->id || ! hash_equals($existing->payload_hash, $hash)) {
                         throw ValidationException::withMessages(['idempotency_key' => 'Return key was used with a different request.']);
                     }
                     return $existing->load('items');
@@ -420,6 +420,7 @@ class CounterPosService
                 if ($lockedSale->status !== 'completed') {
                     throw ValidationException::withMessages(['sale' => 'Only completed invoices can be returned.']);
                 }
+                $this->accounting->requirePostedPosSale($lockedSale);
                 $refund = 0.0;
                 $prepared = [];
                 $seenAllocations = [];
@@ -490,7 +491,7 @@ class CounterPosService
             if (! $return) {
                 throw $exception;
             }
-            if (! hash_equals($return->payload_hash, $hash)) {
+            if ((int) $return->pos_sale_id !== (int) $sale->id || ! hash_equals($return->payload_hash, $hash)) {
                 throw ValidationException::withMessages(['idempotency_key' => 'Return key was used with a different request.']);
             }
             return $return->load('items');

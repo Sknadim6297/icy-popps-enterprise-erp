@@ -689,9 +689,13 @@ class CartFieldSalesService
                     throw ValidationException::withMessages(['qty_pcs' => 'Insufficient cart layer stock.']);
                 }
 
+                $rate = $this->accounting->recognizedStockLayerCost($layer->freezing_batch_id);
+                $value = $this->accounting->amountForUnits($rate, $qty);
+                if (bccomp($rate, (string) $layer->unit_cost, 4) !== 0 || $value === '0.00') {
+                    throw ValidationException::withMessages(['qty_pcs' => 'Cart write-off requires a matching, positive allocated stock value.']);
+                }
                 $layer->qty_pcs = (int) $layer->qty_pcs - $qty;
                 $layer->save();
-                $value = round($qty * (float) $layer->unit_cost, 2);
 
                 $op = CartStockOperation::query()->create([
                     'operation_number' => $this->nextOpNumber(substr($type, 0, 3)),
@@ -721,12 +725,20 @@ class CartFieldSalesService
                         } else {
                             $shift->melt_pcs = (int) $shift->melt_pcs + $qty;
                         }
-                        $shift->loss_value = round((float) $shift->loss_value + $value, 2);
+                        $shift->loss_value = bcadd((string) ($shift->loss_value ?? '0'), $value, 2);
                         $shift->save();
                     }
                 }
 
-                $this->recordCartMovement('cart_'.strtolower($type), $layer->product_id, -$qty, (float) $layer->unit_cost, $op, $user, (string) $op->notes);
+                $this->recordCartMovement('cart_'.strtolower($type), $layer->product_id, -$qty, (float) $layer->unit_cost, $op, $user, (string) $op->notes, $value);
+                $this->accounting->post([
+                    'entry_date' => $op->created_at->toDateString(), 'source_type' => CartStockOperation::class, 'source_id' => $op->id,
+                    'source_key' => 'cart-loss:'.$op->id, 'narration' => 'Cart write-off '.$op->operation_number,
+                    'lines' => [
+                        ['account_code' => '5020', 'debit' => $value, 'credit' => '0'],
+                        ['account_code' => '1200', 'debit' => '0', 'credit' => $value],
+                    ],
+                ], $user);
                 $this->audit->log('cart.loss', "{$type} {$qty} pcs on {$cart->vid}", $op, 'cart-field-sales');
 
                 return $op;
@@ -1560,7 +1572,7 @@ class CartFieldSalesService
         ]);
     }
 
-    protected function recordCartMovement(string $type, int $productId, int $qtyPcs, float $unitCost, $ref, User $user, string $notes): void
+    protected function recordCartMovement(string $type, int $productId, int $qtyPcs, float $unitCost, $ref, User $user, string $notes, ?string $totalCost = null): void
     {
         StockMovement::query()->create([
             'movement_number' => $this->frozenWarehouse->nextMovementNumber(),
@@ -1570,7 +1582,7 @@ class CartFieldSalesService
             'warehouse_id' => Warehouse::query()->value('id') ?? 1,
             'qty_pcs' => $qtyPcs,
             'unit_cost' => $unitCost,
-            'total_cost' => $this->converter->lineAmount(abs($qtyPcs), number_format($unitCost, 4, '.', '')),
+            'total_cost' => $totalCost ?? $this->converter->lineAmount(abs($qtyPcs), number_format($unitCost, 4, '.', '')),
             'reference_type' => $ref::class,
             'reference_id' => $ref->id,
             'created_by' => $user->id,

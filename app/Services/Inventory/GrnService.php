@@ -351,7 +351,22 @@ class GrnService
                 throw ValidationException::withMessages(['excess_pcs' => 'Release quantity must be at least 1.']);
             }
 
-            $rate = number_format((float) $grn->unit_rate_snapshot, 4, '.', '');
+            $this->accounting->requireRecognizedGrn($grn);
+            $rate = (string) $grn->unit_rate_snapshot;
+            $value = $this->converter->lineAmount($release, $rate);
+            $approved = (int) $grn->excess_approved_pcs + $release;
+            if ($value === '0.00') {
+                throw ValidationException::withMessages(['excess_pcs' => 'Approved excess requires a positive inventory value.']);
+            }
+            $this->accounting->post([
+                'entry_date' => now()->toDateString(), 'source_type' => GrnReceipt::class, 'source_id' => $grn->id,
+                'source_key' => 'grn-excess:'.$grn->id.':'.$approved,
+                'narration' => 'Approved excess for '.$grn->grn_number,
+                'lines' => [
+                    ['account_code' => '1200', 'debit' => $value, 'credit' => '0'],
+                    ['account_code' => '2010', 'debit' => '0', 'credit' => $value],
+                ],
+            ], $user);
 
             if ($grn->is_family_pack) {
                 $zone = app(FreezingService::class)->creditUnfreezeFromGrn($grn, $release, $user);
@@ -368,7 +383,7 @@ class GrnService
                     'warehouse_id' => $grn->warehouse_id,
                     'qty_pcs' => $release,
                     'unit_cost' => $grn->unit_rate_snapshot,
-                    'total_cost' => $this->converter->lineAmount($release, $rate),
+                    'total_cost' => $value,
                     'reference_type' => GrnReceipt::class,
                     'reference_id' => $grn->id,
                     'created_by' => $user->id,
@@ -393,7 +408,7 @@ class GrnService
                 $held->save();
 
                 $available = LiquidStockBatch::query()->create([
-                    'batch_code' => $grn->batch_number.'-EX',
+                    'batch_code' => $grn->batch_number.'-EX'.($grn->excess_approved_pcs ? '-'.$approved : ''),
                     'product_id' => $grn->product_id,
                     'flavor_name' => $grn->flavor_name,
                     'size_name' => $grn->size_name,
@@ -414,8 +429,8 @@ class GrnService
                 $this->recordMovement('excess_release', $available, $release, $grn, $user, "Approved excess from {$grn->grn_number}");
             }
 
-            $grn->excess_approved_pcs = (int) $grn->excess_approved_pcs + $release;
-            $grn->accepted_value = bcadd((string) $grn->accepted_value, $this->converter->lineAmount($release, $rate), 2);
+            $grn->excess_approved_pcs = $approved;
+            $grn->accepted_value = bcadd((string) $grn->accepted_value, $value, 2);
             $grn->save();
 
             $this->audit->log('grn.excess_approved', "Approved {$release} excess pcs on {$grn->grn_number}", $grn, 'grn-liquid-stock');

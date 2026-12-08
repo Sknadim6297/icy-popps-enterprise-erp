@@ -398,14 +398,31 @@ class FrozenWarehouseService
                         continue;
                     }
 
-                    $layersBefore = $this->remainingLayers($zone);
-                    $unitCost = $this->weightedUnitCost($layersBefore) ?? (float) $zone->cost_per_piece;
-
-                    $zone->existing_pcs = (int) $zone->existing_pcs + $diff;
-                    if ($zone->existing_pcs < 0) {
-                        $zone->net_dispatch_pcs = (int) $zone->net_dispatch_pcs - $zone->existing_pcs;
-                        $zone->existing_pcs = 0;
+                    if ($diff > 0) {
+                        throw ValidationException::withMessages(['lines' => 'Positive stock adjustments require approved valuation and counter-account policy.']);
                     }
+
+                    $layersBefore = $this->remainingLayers($zone);
+                    if (array_sum(array_column($layersBefore, 'remaining_pcs')) !== $live) {
+                        throw ValidationException::withMessages(['lines' => 'Frozen stock layer quantities must reconcile before posting a shortage.']);
+                    }
+                    $layersAfter = $layersBefore;
+                    $this->consumeLayersInPlace($layersAfter, -$diff, allowExpired: true, expiredFirst: false);
+                    $cost = '0.0000';
+                    foreach ($layersBefore as $index => $layer) {
+                        $removed = $layer['remaining_pcs'] - $layersAfter[$index]['remaining_pcs'];
+                        if ($removed === 0) continue;
+                        $rate = $this->accounting->recognizedStockLayerCost($layer['batch_id']);
+                        $cost = bcadd($cost, bcmul($rate, (string) $removed, 4), 4);
+                    }
+                    $loss = $this->accounting->amountForUnits($cost, 1);
+                    if ($loss === '0.00') {
+                        throw ValidationException::withMessages(['lines' => 'Frozen shortage requires a positive inventory value.']);
+                    }
+                    $unitCost = (float) bcdiv($cost, (string) -$diff, 4);
+
+                    // Layer replay consumes the movement; keep the opening quantity intact.
+                    $zone->net_dispatch_pcs = (int) $zone->net_dispatch_pcs - $diff;
                     $zone->save();
 
                     $dispatch = FrozenDispatch::query()->create([
@@ -434,8 +451,18 @@ class FrozenWarehouseService
                         $user,
                         $dispatch->notes,
                         $unitCost,
-                        $this->resolveZoneWarehouse($zone)
+                        $this->resolveZoneWarehouse($zone),
+                        $loss
                     );
+
+                    $this->accounting->post([
+                        'entry_date' => now()->toDateString(), 'source_type' => FrozenDispatch::class, 'source_id' => $dispatch->id,
+                        'source_key' => 'frozen-shortage:'.$dispatch->id, 'narration' => 'Frozen shortage '.$dispatch->dispatch_number,
+                        'lines' => [
+                            ['account_code' => '5020', 'debit' => $loss, 'credit' => '0'],
+                            ['account_code' => '1200', 'debit' => '0', 'credit' => $loss],
+                        ],
+                    ], $user);
 
                     $this->syncZoneWeightedCost($zone);
                     $zone->save();
@@ -476,6 +503,9 @@ class FrozenWarehouseService
         } catch (UniqueConstraintViolationException $e) {
             $existing = FrozenDispatch::query()->where('idempotency_key', $key)->first();
             if ($existing) {
+                if (! str_contains((string) $existing->notes, 'idem_hash:'.$payloadHash)) {
+                    throw ValidationException::withMessages(['idempotency_key' => 'Idempotency key already used with a different payload.']);
+                }
                 return ['adjusted' => 0, 'dispatches' => [$existing], 'replay' => true];
             }
             throw $e;
@@ -878,7 +908,8 @@ class FrozenWarehouseService
         User $user,
         string $notes,
         ?float $unitCost = null,
-        ?int $warehouseId = null
+        ?int $warehouseId = null,
+        ?string $totalCost = null
     ): void {
         $warehouseId ??= $this->resolveZoneWarehouse($zone);
 
@@ -892,7 +923,7 @@ class FrozenWarehouseService
             'warehouse_id' => $warehouseId,
             'qty_pcs' => $qtyPcs,
             'unit_cost' => $cost,
-            'total_cost' => $this->converter->lineAmount(
+            'total_cost' => $totalCost ?? $this->converter->lineAmount(
                 abs($qtyPcs),
                 number_format((float) $cost, 4, '.', '')
             ),

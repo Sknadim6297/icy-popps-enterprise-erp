@@ -165,18 +165,41 @@ class FranchisePartnerService
 
     public function settle(array $data, User $user): FranchiseSettlement
     {
-        return DB::transaction(function () use ($data, $user) {
+        $amount = $this->accounting->amountForUnits($data['amount'], 1);
+        try {
+            return DB::transaction(function () use ($data, $user, $amount) {
+                $franchise = Franchise::query()->whereKey($data['franchise_id'])->lockForUpdate()->firstOrFail();
+                $existing = FranchiseSettlement::query()->where('idempotency_key', $data['idempotency_key'])->first();
+                if ($existing) return $this->replaySettlement($existing, $data, $amount);
+
+                $remaining = bcsub((string) $franchise->receivable, $amount, 2);
+                if (bccomp($remaining, '0', 2) < 0) {
+                    throw ValidationException::withMessages(['amount' => 'Settlement exceeds outstanding partner balance.']);
+                }
+                $settlement = FranchiseSettlement::query()->create([...$data, 'amount' => $amount, 'processed_by' => $user->id]);
+                $this->accounting->postFranchiseSettlement($settlement, $user);
+                $franchise->receivable = $remaining;
+                $franchise->save();
+                return $settlement->fresh('franchise');
+            });
+        } catch (UniqueConstraintViolationException $exception) {
             $existing = FranchiseSettlement::query()->where('idempotency_key', $data['idempotency_key'])->first();
-            if ($existing) return $existing;
-            $franchise = Franchise::query()->whereKey($data['franchise_id'])->lockForUpdate()->firstOrFail();
-            $amount = round((float) $data['amount'], 2);
-            if ($amount > (float) $franchise->receivable) throw ValidationException::withMessages(['amount' => 'Settlement exceeds outstanding partner balance.']);
-            $settlement = FranchiseSettlement::query()->create([...$data, 'amount' => $amount, 'processed_by' => $user->id]);
-            $this->accounting->postFranchiseSettlement($settlement, $user);
-            $franchise->receivable = round((float) $franchise->receivable - $amount, 2);
-            $franchise->save();
-            return $settlement->fresh('franchise');
-        });
+            if (! $existing) throw $exception;
+            return $this->replaySettlement($existing, $data, $amount);
+        }
+    }
+
+    private function replaySettlement(FranchiseSettlement $settlement, array $data, string $amount): FranchiseSettlement
+    {
+        if ((int) $settlement->franchise_id !== (int) $data['franchise_id']
+            || (string) $settlement->amount !== $amount
+            || $settlement->payment_method !== $data['payment_method']
+            || $settlement->settled_on->toDateString() !== \Illuminate\Support\Carbon::parse($data['settled_on'])->toDateString()
+            || $settlement->payment_reference !== ($data['payment_reference'] ?? null)
+            || $settlement->notes !== ($data['notes'] ?? null)) {
+            throw ValidationException::withMessages(['idempotency_key' => 'This key was used with a different settlement.']);
+        }
+        return $settlement;
     }
 
     protected function consumeLayers(Franchise $franchise, int $qty): array
