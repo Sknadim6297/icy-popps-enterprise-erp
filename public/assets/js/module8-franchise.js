@@ -15,6 +15,9 @@
     async refresh() { state.payload = await api(`/inventory/franchises/payload${selected() ? `?franchise_id=${encodeURIComponent(selected())}` : ''}`); this.render(); },
     render() {
       const p = state.payload || {}, fs = p.franchises || [];
+      if (window.state) {
+        window.state.franchises = fs.map(f => ({ id: f.id, name: f.name, code: f.code, partner: f.partner, receivable: Number(f.receivable || 0), turnover: Number(f.turnover || 0), stockPcs: Number(f.stock_pcs || 0), model: f.revenue_model }));
+      }
       const filter = document.getElementById('m8-filter'), current = filter?.value || '';
       if (filter) { filter.innerHTML = `<option value="">All active partners</option>${fs.filter(f => f.is_active).map(f => `<option value="${f.id}">${esc(f.code)} — ${esc(f.name)}</option>`).join('')}`; filter.value = current; }
       const sidebar = document.getElementById('sb-fran');
@@ -49,5 +52,6 @@
   };
   window.M8=M8;
   const prev=window.switchModule; window.switchModule=function(mod){ if(typeof prev==='function')prev(mod); if(mod==='mod8')M8.boot(); };
+  document.addEventListener('DOMContentLoaded', () => M8.boot());
   if(document.getElementById('view-mod8')&&!document.getElementById('view-mod8').classList.contains('hidden'))M8.boot();
 })();

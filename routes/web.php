@@ -116,6 +116,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('accounting')->name('accounting.')->group(function () {
         Route::get('/payload', [AccountingController::class, 'payload'])->name('payload');
         Route::post('/journals', [AccountingController::class, 'post'])->name('journals.post');
+        Route::get('/journals/{journal}/reverse', [AccountingController::class, 'reversePage'])->name('journals.reverse.page');
         Route::post('/journals/{journal}/reverse', [AccountingController::class, 'reverse'])->name('journals.reverse');
     });
 

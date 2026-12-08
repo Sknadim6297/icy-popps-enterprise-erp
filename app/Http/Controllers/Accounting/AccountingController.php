@@ -7,6 +7,7 @@ use App\Models\AccountingJournalEntry;
 use App\Services\Accounting\AccountingPostingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Validation\Rule;
 
 class AccountingController extends Controller
@@ -34,7 +35,16 @@ class AccountingController extends Controller
     public function reverse(Request $request, AccountingJournalEntry $journal): JsonResponse
     {
         $this->authorizeAccounting($request, 'reverse');
-        return response()->json(['message' => 'Reversal posted.', 'journal' => $this->accounting->reverse($journal, $request->user())]);
+        $data = $request->validate([
+            'reversal_date' => ['required', 'date'], 'reason' => ['required', 'string', 'max:500'],
+        ]);
+        return response()->json(['message' => 'Reversal posted.', 'journal' => $this->accounting->reverse($journal, $data, $request->user())]);
+    }
+
+    public function reversePage(): RedirectResponse
+    {
+        return redirect()->route('erp.module', ['slug' => 'accounts'])
+            ->with('warning', 'Use the Accounts reversal dialog to submit an authorized POST request.');
     }
 
     private function authorizeAccounting(Request $request, string $ability): void

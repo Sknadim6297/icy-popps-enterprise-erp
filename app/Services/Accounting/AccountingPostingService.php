@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 
 class AccountingPostingService
 {
-    public function post(array $data, User $user): AccountingJournalEntry
+    public function post(array $data, User $user, bool $allowSameAccount = false): AccountingJournalEntry
     {
         try {
             return DB::transaction(function () use ($data, $user): AccountingJournalEntry {
@@ -26,6 +26,8 @@ class AccountingPostingService
             $debitCents = 0;
             $creditCents = 0;
             $resolved = [];
+            $debitAccounts = [];
+            $creditAccounts = [];
             foreach ($data['lines'] as $line) {
                 $debit = $this->cents($line['debit'] ?? '0');
                 $credit = $this->cents($line['credit'] ?? '0');
@@ -36,7 +38,12 @@ class AccountingPostingService
                 if (! $account) throw ValidationException::withMessages(['lines' => "Account {$line['account_code']} is inactive or unavailable."]);
                 $debitCents += $debit;
                 $creditCents += $credit;
+                if ($debit > 0) $debitAccounts[$account->id] = true;
+                if ($credit > 0) $creditAccounts[$account->id] = true;
                 $resolved[] = [$account, $debit, $credit, $line['description'] ?? null];
+            }
+            if (! $allowSameAccount && array_intersect_key($debitAccounts, $creditAccounts) !== []) {
+                throw ValidationException::withMessages(['lines' => 'A journal cannot debit and credit the same account.']);
             }
             if ($resolved === [] || $debitCents !== $creditCents) {
                 throw ValidationException::withMessages(['lines' => 'Every posted journal must have equal total debit and credit.']);
@@ -81,16 +88,20 @@ class AccountingPostingService
         ], $user);
     }
 
-    public function reverse(AccountingJournalEntry $entry, User $user): AccountingJournalEntry
+    public function reverse(AccountingJournalEntry $entry, array $data, User $user): AccountingJournalEntry
     {
         return DB::transaction(function () use ($entry, $user): AccountingJournalEntry {
             $locked = AccountingJournalEntry::query()->with('lines')->whereKey($entry->id)->lockForUpdate()->firstOrFail();
-            if ($locked->status !== 'POSTED') throw ValidationException::withMessages(['journal' => 'Only a posted journal can be reversed.']);
+            if ($locked->status !== 'POSTED' || $locked->reversal_of_id || $locked->source_type === AccountingJournalEntry::class) {
+                throw ValidationException::withMessages(['journal' => 'This journal is already reversed or is not eligible for reversal.']);
+            }
             $reversal = $this->post([
-                'entry_date' => now()->toDateString(), 'source_type' => AccountingJournalEntry::class, 'source_id' => $locked->id,
+                'entry_date' => $data['reversal_date'], 'source_type' => AccountingJournalEntry::class, 'source_id' => $locked->id,
                 'source_key' => 'reversal:'.$locked->id, 'narration' => 'Reversal of '.$locked->entry_number,
                 'lines' => $locked->lines->map(fn ($line) => ['account_code' => $line->account->code, 'debit' => (string) $line->credit, 'credit' => (string) $line->debit])->all(),
-            ], $user);
+            ], $user, true);
+            $reversal->narration = 'Reversal of '.$locked->entry_number.': '.trim($data['reason']);
+            $reversal->save();
             $locked->status = 'REVERSED'; $locked->reversal_of_id = $reversal->id; $locked->save();
             return $reversal;
         });
@@ -119,7 +130,7 @@ class AccountingPostingService
             ->when($filters['to'] ?? null, fn (Builder $q, $date) => $q->whereDate('entry_date', '<=', $date))
             ->when($filters['account_id'] ?? null, fn (Builder $q, $id) => $q->whereHas('lines', fn (Builder $l) => $l->where('account_id', $id)))
             ->latest('entry_date')->latest('id');
-        $journals = (clone $base)->limit(100)->get();
+        $journals = (clone $base)->whereIn('status', ['POSTED', 'REVERSED'])->limit(100)->get();
         $totals = DB::table('accounting_journal_lines as l')->join('accounting_journal_entries as e', 'e.id', '=', 'l.journal_entry_id')->where('e.status', 'POSTED')
             ->when($filters['from'] ?? null, fn ($q, $date) => $q->whereDate('e.entry_date', '>=', $date))
             ->when($filters['to'] ?? null, fn ($q, $date) => $q->whereDate('e.entry_date', '<=', $date))
@@ -127,10 +138,11 @@ class AccountingPostingService
         $balances = DB::table('accounting_journal_lines as l')->join('accounting_journal_entries as e', 'e.id', '=', 'l.journal_entry_id')->where('e.status', 'POSTED')
             ->when($filters['from'] ?? null, fn ($q, $date) => $q->whereDate('e.entry_date', '>=', $date))
             ->when($filters['to'] ?? null, fn ($q, $date) => $q->whereDate('e.entry_date', '<=', $date))
-            ->groupBy('l.account_id')->pluck(DB::raw('SUM(l.debit)-SUM(l.credit)'), 'l.account_id');
+            ->selectRaw('l.account_id, SUM(l.debit) - SUM(l.credit) AS balance')
+            ->groupBy('l.account_id')->pluck('balance', 'account_id');
         return [
             'accounts' => $accounts->map(fn ($a) => ['id' => $a->id, 'code' => $a->code, 'name' => $a->name, 'classification' => $a->classification, 'normal_balance' => $a->normal_balance, 'balance' => (string) ($balances[$a->id] ?? '0.00')])->values(),
-            'journals' => $journals->map(fn ($e) => ['id' => $e->id, 'entry_number' => $e->entry_number, 'entry_date' => $e->entry_date->format('Y-m-d'), 'source_type' => class_basename((string) $e->source_type), 'narration' => $e->narration, 'lines' => $e->lines->map(fn ($l) => ['account' => $l->account->code.' — '.$l->account->name, 'debit' => (string) $l->debit, 'credit' => (string) $l->credit])]),
+            'journals' => $journals->map(fn ($e) => ['id' => $e->id, 'entry_number' => $e->entry_number, 'entry_date' => $e->entry_date->format('Y-m-d'), 'source_type' => class_basename((string) $e->source_type), 'narration' => $e->narration, 'status' => $e->status, 'can_reverse' => $e->status === 'POSTED' && ! $e->reversal_of_id && $e->source_type !== AccountingJournalEntry::class, 'lines' => $e->lines->map(fn ($l) => ['account' => $l->account->code.' — '.$l->account->name, 'debit' => (string) $l->debit, 'credit' => (string) $l->credit])]),
             'totals' => ['debit' => (string) $totals->debit, 'credit' => (string) $totals->credit],
             'reconciliation' => $this->reconciliation(),
         ];
