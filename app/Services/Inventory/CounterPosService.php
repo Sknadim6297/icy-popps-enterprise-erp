@@ -19,6 +19,7 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Accounting\AccountingPostingService;
 use App\Services\Inventory\FreezingService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,8 @@ class CounterPosService
 {
     public function __construct(
         protected FrozenWarehouseService $frozen,
-        protected AuditLogger $audit
+        protected AuditLogger $audit,
+        protected AccountingPostingService $accounting
     ) {}
 
     public function payload(array $filters = []): array
@@ -312,6 +314,21 @@ class CounterPosService
                 $sale->cogs_amount = round($totalCogs, 2);
                 $sale->gross_profit = round($total - $totalCogs, 2);
                 $sale->save();
+                $cashAccount = match ($payment) { 'CASH' => '1010', 'UPI' => '1030', 'CARD' => '1040' };
+                $journalLines = [
+                    ['account_code' => $cashAccount, 'debit' => (string) $sale->total_amount, 'credit' => '0'],
+                    ['account_code' => '4010', 'debit' => '0', 'credit' => (string) $sale->subtotal],
+                ];
+                if ((string) $sale->discount_amount !== '0.00') $journalLines[] = ['account_code' => '5030', 'debit' => (string) $sale->discount_amount, 'credit' => '0'];
+                if ((string) $sale->cogs_amount !== '0.00') {
+                    $journalLines[] = ['account_code' => '5010', 'debit' => (string) $sale->cogs_amount, 'credit' => '0'];
+                    $journalLines[] = ['account_code' => '1200', 'debit' => '0', 'credit' => (string) $sale->cogs_amount];
+                }
+                $this->accounting->post([
+                    'entry_date' => $sale->sold_at->toDateString(), 'source_type' => PosSale::class, 'source_id' => $sale->id,
+                    'source_key' => 'pos-sale:'.$sale->id, 'narration' => 'POS '.$sale->invoice_number,
+                    'lines' => $journalLines,
+                ], $user);
                 $this->audit->log('pos.sale', "Completed {$sale->invoice_number} for {$total} via {$payment}", $sale, 'counter-pos');
 
                 return $sale->fresh('items.allocations');
@@ -447,7 +464,23 @@ class CounterPosService
                     $restocked = $qualityApproved ? $this->restoreSaleLayer($lockedSale, $item, $allocation, $qty, $user) : 0;
                     $returnItem->restocked_pcs = $restocked;
                     $returnItem->save();
+                    if ($restocked > 0) {
+                        $restockedCost = $this->accounting->addAmounts([$restockedCost ?? '0.00', $this->accounting->amountForUnits((string) $allocation->unit_cost, $restocked)]);
+                    }
                 }
+                $refundAccount = match ($data['refund_method']) { 'CASH' => '1010', 'UPI' => '1030', 'CARD' => '1040' };
+                $returnLines = [
+                    ['account_code' => '5030', 'debit' => (string) $return->refund_amount, 'credit' => '0'],
+                    ['account_code' => $refundAccount, 'debit' => '0', 'credit' => (string) $return->refund_amount],
+                ];
+                if (($restockedCost ?? '0.00') !== '0.00') {
+                    $returnLines[] = ['account_code' => '1200', 'debit' => $restockedCost, 'credit' => '0'];
+                    $returnLines[] = ['account_code' => '5010', 'debit' => '0', 'credit' => $restockedCost];
+                }
+                $this->accounting->post([
+                    'entry_date' => $return->processed_at->toDateString(), 'source_type' => PosSaleReturn::class, 'source_id' => $return->id,
+                    'source_key' => 'pos-return:'.$return->id, 'narration' => 'POS refund '.$return->return_number, 'lines' => $returnLines,
+                ], $user);
                 $this->audit->log('pos.sale.return', "Recorded {$return->return_number} for {$lockedSale->invoice_number}", $return, 'counter-pos');
 
                 return $return->fresh('items');
@@ -678,7 +711,6 @@ class CounterPosService
             ->join('pos_sale_returns as returns', 'returns.id', '=', 'returned.pos_sale_return_id')
             ->join('pos_sales as sales', 'sales.id', '=', 'returns.pos_sale_id')
             ->whereDate('returns.processed_at', now()->toDateString())
-            ->whereDate('sales.sold_at', now()->toDateString())
             ->sum(DB::raw('returned.restocked_pcs * allocated.unit_cost'));
         return max(0, $sales - $refunds);
     }

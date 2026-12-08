@@ -12,6 +12,7 @@ use App\Models\StockMovement;
 use App\Models\SupplierClaim;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Accounting\AccountingPostingService;
 use App\Services\Procurement\PackagingConverter;
 use App\Services\Procurement\PurchaseOrderService;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,8 @@ class GrnService
     public function __construct(
         protected PackagingConverter $converter,
         protected PurchaseOrderService $orders,
-        protected AuditLogger $audit
+        protected AuditLogger $audit,
+        protected AccountingPostingService $accounting
     ) {}
 
     /**
@@ -296,6 +298,17 @@ class GrnService
             $grn->posted_by = $user->id;
             $grn->posted_at = now();
             $grn->save();
+
+            if ((string) $grn->accepted_value !== '0.00') {
+                $this->accounting->post([
+                    'entry_date' => $grn->posted_at->toDateString(), 'source_type' => GrnReceipt::class, 'source_id' => $grn->id,
+                    'source_key' => 'grn:'.$grn->id, 'narration' => 'Accepted GRN '.$grn->grn_number,
+                    'lines' => [
+                        ['account_code' => '1200', 'debit' => (string) $grn->accepted_value, 'credit' => '0'],
+                        ['account_code' => '2010', 'debit' => '0', 'credit' => (string) $grn->accepted_value],
+                    ],
+                ], $user);
+            }
 
             $this->audit->log(
                 'grn.posted',

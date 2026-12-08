@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Accounting\AccountingPostingService;
 use App\Services\Procurement\PackagingConverter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,8 @@ class FreezingService
 
     public function __construct(
         protected PackagingConverter $converter,
-        protected AuditLogger $audit
+        protected AuditLogger $audit,
+        protected AccountingPostingService $accounting
     ) {}
 
     public function registerFreezer(array $data, User $user): Freezer
@@ -352,6 +354,15 @@ class FreezingService
             }
 
             if ($lossPcs > 0) {
+                $lossAmount = $this->accounting->amountForUnits((string) $batch->unit_cost, $lossPcs);
+                $this->accounting->post([
+                    'entry_date' => $batch->completed_at->toDateString(), 'source_type' => FreezingBatch::class, 'source_id' => $batch->id,
+                    'source_key' => 'freezing-loss:'.$batch->id, 'narration' => 'Freezing loss '.$batch->batch_number,
+                    'lines' => [
+                        ['account_code' => '5020', 'debit' => $lossAmount, 'credit' => '0'],
+                        ['account_code' => '1200', 'debit' => '0', 'credit' => $lossAmount],
+                    ],
+                ], $user);
                 $this->audit->log(
                     'freezing.loss',
                     "Melt/damage {$lossPcs} pcs on {$batch->batch_number}",

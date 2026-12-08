@@ -46,4 +46,6 @@
   <script src="{{ asset('assets/js/module5-frozen.js') }}"></script>
   <script src="{{ asset('assets/js/module6-cart.js') }}"></script>
   <script src="{{ asset('assets/js/module7-pos.js') }}"></script>
+  <script src="{{ asset('assets/js/module8-franchise.js') }}"></script>
+  <script src="{{ asset('assets/js/module9-accounting.js') }}"></script>
 @endsection

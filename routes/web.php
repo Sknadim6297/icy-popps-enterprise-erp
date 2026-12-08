@@ -1,11 +1,13 @@
 <?php
 
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Accounting\AccountingController;
 use App\Http\Controllers\Erp\ModuleController;
 use App\Http\Controllers\Inventory\FreezerController;
 use App\Http\Controllers\Inventory\CartFieldSalesController;
 use App\Http\Controllers\Inventory\CounterPosController;
 use App\Http\Controllers\Inventory\FrozenWarehouseController;
+use App\Http\Controllers\Inventory\FranchisePartnerController;
 use App\Http\Controllers\Inventory\GrnController;
 use App\Http\Controllers\Master\MasterDataController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
@@ -75,6 +77,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/frozen/dispatch', [FrozenWarehouseController::class, 'dispatch'])->name('frozen.dispatch');
         Route::post('/frozen/reconcile', [FrozenWarehouseController::class, 'reconcile'])->name('frozen.reconcile');
 
+        Route::get('/franchises/payload', [FranchisePartnerController::class, 'payload'])->name('franchises.payload');
+        Route::post('/franchises', [FranchisePartnerController::class, 'store'])->name('franchises.store');
+        Route::put('/franchises/{franchise}', [FranchisePartnerController::class, 'update'])->name('franchises.update');
+        Route::delete('/franchises/{franchise}', [FranchisePartnerController::class, 'deactivate'])->name('franchises.deactivate');
+        Route::post('/franchises/sales', [FranchisePartnerController::class, 'sale'])->name('franchises.sales.store');
+        Route::post('/franchises/stock-events', [FranchisePartnerController::class, 'stockEvent'])->name('franchises.stock-events.store');
+        Route::post('/franchises/settlements', [FranchisePartnerController::class, 'settle'])->name('franchises.settlements.store');
+
         Route::get('/cart-payload', [CartFieldSalesController::class, 'modulePayload'])->name('cart-payload');
         Route::get('/carts/shifts/{shift}', [CartFieldSalesController::class, 'shiftDetail'])->name('carts.shifts.show');
         Route::post('/carts', [CartFieldSalesController::class, 'store'])->name('carts.store');
@@ -101,6 +111,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/pos/sales/{sale}', [CounterPosController::class, 'showSale'])->name('pos.sales.show');
         Route::post('/pos/sales/{sale}/returns', [CounterPosController::class, 'returnSale'])->name('pos.sales.returns');
         Route::get('/pos/invoices/{sale}/print', [CounterPosController::class, 'printInvoice'])->name('pos.invoices.print');
+    });
+
+    Route::prefix('accounting')->name('accounting.')->group(function () {
+        Route::get('/payload', [AccountingController::class, 'payload'])->name('payload');
+        Route::post('/journals', [AccountingController::class, 'post'])->name('journals.post');
+        Route::post('/journals/{journal}/reverse', [AccountingController::class, 'reverse'])->name('journals.reverse');
     });
 
     Route::prefix('master')->name('master.')->group(function () {

@@ -1191,6 +1191,8 @@ const PCS_PER_PACKET = 36;
        ========================================================================= */
     function renderModule8() {
       const sel = document.getElementById('fran-select');
+      if (window.M8) { window.M8.render(); return; }
+      if (!sel) return;
       const prev = sel.value;
       sel.innerHTML = state.franchises.length
         ? state.franchises.map(f => `<option value="${f.id}" ${f.id === prev ? 'selected' : ''}>${f.code || f.id} — ${f.name} (${f.partner || ''})</option>`).join('')

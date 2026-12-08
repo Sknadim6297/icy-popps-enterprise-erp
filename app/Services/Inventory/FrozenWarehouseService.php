@@ -4,6 +4,7 @@ namespace App\Services\Inventory;
 
 use App\Enums\FreezingBatchStatus;
 use App\Models\Franchise;
+use App\Models\FranchiseStockLayer;
 use App\Models\CartStockLayer;
 use App\Models\CartStockOperation;
 use App\Models\Freezer;
@@ -13,18 +14,22 @@ use App\Models\FrozenZoneStock;
 use App\Models\LiquidStockBatch;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Accounting\AccountingPostingService;
 use App\Services\Procurement\PackagingConverter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class FrozenWarehouseService
 {
     public function __construct(
         protected PackagingConverter $converter,
-        protected AuditLogger $audit
+        protected AuditLogger $audit,
+        protected AccountingPostingService $accounting
     ) {}
 
     /**
@@ -224,6 +229,15 @@ class FrozenWarehouseService
                     }
                 }
 
+                $warehouseId = null;
+                foreach ($allocation['lines'] as $layer) {
+                    $layerWarehouseId = $this->resolveAllocatedWarehouse($zone, $layer);
+                    if ($warehouseId !== null && $warehouseId !== $layerWarehouseId) {
+                        throw ValidationException::withMessages(['frozen_zone_stock_id' => 'Allocated frozen batches belong to different warehouses. No stock was changed.']);
+                    }
+                    $warehouseId = $layerWarehouseId;
+                }
+
                 $zone->net_dispatch_pcs = (int) $zone->net_dispatch_pcs + $qty;
                 $zone->save();
 
@@ -256,6 +270,23 @@ class FrozenWarehouseService
                     'notes' => $baseNote.' | '.$allocNote,
                 ]);
 
+                if ($franchise) {
+                    foreach ($allocation['lines'] as $layer) {
+                        $batch = FreezingBatch::query()
+                            ->where('batch_number', $layer['batch_number'])
+                            ->where('product_id', $zone->product_id)
+                            ->whereHas('freezer', fn ($q) => $q->where('code', $zone->zone_code))
+                            ->first();
+                        FranchiseStockLayer::query()->create([
+                            'franchise_id' => $franchise->id, 'frozen_dispatch_id' => $dispatch->id,
+                            'product_id' => $zone->product_id, 'freezing_batch_id' => $batch?->id,
+                            'zone_code' => $zone->zone_code, 'batch_number' => $layer['batch_number'],
+                            'source_batch_code' => $batch?->source_batch_code, 'expiry_date' => $layer['expiry'],
+                            'unit_cost' => $layer['unit_cost'], 'received_pcs' => $layer['qty'], 'available_pcs' => $layer['qty'],
+                        ]);
+                    }
+                }
+
                 $this->recordMovement(
                     $action === 'FRANCHISE' ? 'frozen_franchise_out' : 'frozen_melt_writeoff',
                     $zone,
@@ -263,7 +294,8 @@ class FrozenWarehouseService
                     $dispatch,
                     $user,
                     $dispatch->notes,
-                    $unitCost
+                    $unitCost,
+                    $warehouseId
                 );
 
                 $this->syncZoneWeightedCost($zone);
@@ -288,6 +320,9 @@ class FrozenWarehouseService
                 return $existing->load(['franchise', 'zoneStock']);
             }
             throw $e;
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+            throw ValidationException::withMessages(['frozen_zone_stock_id' => 'Frozen stock warehouse ownership could not be verified. No stock was changed.']);
         }
     }
 
@@ -398,7 +433,8 @@ class FrozenWarehouseService
                         $dispatch,
                         $user,
                         $dispatch->notes,
-                        $unitCost
+                        $unitCost,
+                        $this->resolveZoneWarehouse($zone)
                     );
 
                     $this->syncZoneWeightedCost($zone);
@@ -542,7 +578,7 @@ class FrozenWarehouseService
                 $query->where(function ($dispatches) use ($dispatchIds) {
                     $dispatches->where('reference_type', FrozenDispatch::class)
                         ->whereIn('reference_id', $dispatchIds)
-                        ->whereIn('type', ['frozen_franchise_out', 'frozen_melt_writeoff', 'frozen_phys_adjust', 'frozen_cart_out', 'frozen_pos_out', 'frozen_pos_return']);
+                        ->whereIn('type', ['frozen_franchise_out', 'frozen_melt_writeoff', 'frozen_phys_adjust', 'frozen_cart_out', 'frozen_pos_out', 'frozen_pos_return', 'frozen_franchise_return']);
                 })->orWhere(function ($returns) use ($cartOperationIds) {
                     $returns->where('reference_type', CartStockOperation::class)
                         ->whereIn('reference_id', $cartOperationIds)
@@ -575,15 +611,15 @@ class FrozenWarehouseService
                         'source_batch_code' => null,
                     ];
                 }
-            } elseif (in_array($movement->type, ['frozen_pos_return', 'cart_return_to_frozen'], true) && $qty > 0) {
+            } elseif (in_array($movement->type, ['frozen_pos_return', 'frozen_franchise_return', 'cart_return_to_frozen'], true) && $qty > 0) {
                 $reference = $movement->reference;
-                $sourceLayer = $movement->type === 'frozen_pos_return'
+                $sourceLayer = in_array($movement->type, ['frozen_pos_return', 'frozen_franchise_return'], true)
                     ? null
                     : CartStockLayer::query()->find($reference?->cart_stock_layer_id);
-                $batchId = $movement->type === 'frozen_pos_return'
+                $batchId = in_array($movement->type, ['frozen_pos_return', 'frozen_franchise_return'], true)
                     ? $reference?->freezing_batch_id
                     : $sourceLayer?->freezing_batch_id;
-                $batchNumber = $movement->type === 'frozen_pos_return'
+                $batchNumber = in_array($movement->type, ['frozen_pos_return', 'frozen_franchise_return'], true)
                     ? $reference?->batch_number
                     : $sourceLayer?->freezing_batch_number;
                 foreach ($layers as &$layer) {
@@ -841,15 +877,14 @@ class FrozenWarehouseService
         FrozenDispatch $dispatch,
         User $user,
         string $notes,
-        ?float $unitCost = null
+        ?float $unitCost = null,
+        ?int $warehouseId = null
     ): void {
-        $warehouseId = Freezer::query()->where('code', $zone->zone_code)->value('warehouse_id')
-            ?? Freezer::query()->orderBy('id')->value('warehouse_id')
-            ?? 1;
+        $warehouseId ??= $this->resolveZoneWarehouse($zone);
 
         $cost = $unitCost ?? (float) $zone->cost_per_piece;
 
-        StockMovement::query()->create([
+        $movement = StockMovement::query()->create([
             'movement_number' => $this->nextMovementNumber(),
             'type' => $type,
             'liquid_stock_batch_id' => null,
@@ -866,35 +901,67 @@ class FrozenWarehouseService
             'created_by' => $user->id,
             'notes' => $notes,
         ]);
+        if ($type === 'frozen_melt_writeoff' && $qtyPcs < 0) {
+            $loss = $this->accounting->amountForUnits(number_format($cost, 4, '.', ''), abs($qtyPcs));
+            if ($loss !== '0.00') {
+                $this->accounting->post([
+                    'entry_date' => $movement->created_at->toDateString(), 'source_type' => FrozenDispatch::class, 'source_id' => $dispatch->id,
+                    'source_key' => 'frozen-writeoff:'.$dispatch->id, 'narration' => 'Frozen warehouse write-off '.$dispatch->dispatch_number,
+                    'lines' => [
+                        ['account_code' => '5020', 'debit' => $loss, 'credit' => '0'],
+                        ['account_code' => '1200', 'debit' => '0', 'credit' => $loss],
+                    ],
+                ], $user);
+            }
+        }
+    }
+
+    protected function resolveAllocatedWarehouse(FrozenZoneStock $zone, array $layer): int
+    {
+        $batch = FreezingBatch::query()
+            ->where('batch_number', $layer['batch_number'])
+            ->where('product_id', $zone->product_id)
+            ->whereHas('freezer', fn ($query) => $query->where('code', $zone->zone_code))
+            ->first();
+
+        if (! $batch && ! in_array($layer['batch_number'], ['EXISTING', 'UNATTRIBUTED'], true)) {
+            throw ValidationException::withMessages(['frozen_zone_stock_id' => 'An allocated frozen batch could not be verified. No stock was changed.']);
+        }
+
+        return $this->resolveZoneWarehouse($zone, $batch);
+    }
+
+    public function resolveZoneWarehouse(FrozenZoneStock $zone, ?FreezingBatch $batch = null): int
+    {
+        $freezer = Freezer::query()->where('code', $zone->zone_code)->where('is_active', true)->first();
+        if (! $freezer) {
+            throw ValidationException::withMessages(['frozen_zone_stock_id' => 'Frozen storage zone is inactive or unavailable. No stock was changed.']);
+        }
+
+        $warehouseId = $freezer->warehouse_id;
+        if ($warehouseId === null && $batch) {
+            $warehouseId = StockMovement::query()
+                ->where('reference_type', FreezingBatch::class)
+                ->where('reference_id', $batch->id)
+                ->where('type', 'freeze_ready_in')
+                ->orderByDesc('id')
+                ->value('warehouse_id');
+        }
+
+        if ($warehouseId === null || ! Warehouse::query()->whereKey($warehouseId)->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['frozen_zone_stock_id' => 'Frozen stock has no verified active warehouse ownership. No stock was changed.']);
+        }
+
+        return (int) $warehouseId;
     }
 
     public function nextDispatchNumber(string $prefix): string
     {
-        $fullPrefix = 'FZ-'.$prefix.'-'.now()->format('Ymd').'-';
-        $last = FrozenDispatch::query()
-            ->where('dispatch_number', 'like', $fullPrefix.'%')
-            ->orderByDesc('dispatch_number')
-            ->value('dispatch_number');
-        $seq = 1;
-        if ($last && preg_match('/-(\d+)$/', $last, $m)) {
-            $seq = ((int) $m[1]) + 1;
-        }
-
-        return $fullPrefix.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        return 'FZ-'.$prefix.'-'.now()->format('Ymd').'-'.substr((string) Str::ulid(), -16);
     }
 
     public function nextMovementNumber(): string
     {
-        $prefix = 'SM-'.now()->format('Ymd').'-';
-        $last = StockMovement::query()
-            ->where('movement_number', 'like', $prefix.'%')
-            ->orderByDesc('movement_number')
-            ->value('movement_number');
-        $seq = 1;
-        if ($last && preg_match('/-(\d+)$/', $last, $m)) {
-            $seq = ((int) $m[1]) + 1;
-        }
-
-        return $prefix.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        return 'SM-'.now()->format('Ymd').'-'.substr((string) Str::ulid(), -16);
     }
 }

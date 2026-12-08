@@ -1,7 +1,7 @@
 (() => {
   const state = {
     payload: null, counterId: null, cart: [], sale: null, busy: false, shiftMode: 'open',
-    paymentDraft: {}, checkoutKey: null, checkoutBody: null, returnKey: null, page: 1,
+    paymentDraft: {}, checkoutKey: null, checkoutBody: null, returnKey: null, page: 1, historyFilterKey: null,
   };
   const money = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(value || 0));
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -56,7 +56,11 @@
     async refresh() {
       const params = new URLSearchParams();
       if (state.counterId) params.set('counter_id', state.counterId);
-      for (const [id, key] of [['m7-from', 'from'], ['m7-to', 'to'], ['m7-history-payment', 'payment_method'], ['m7-history-status', 'status'], ['m7-history-search', 'search']]) {
+      const historyFilters = [['m7-from', 'from'], ['m7-to', 'to'], ['m7-history-payment', 'payment_method'], ['m7-history-status', 'status'], ['m7-history-search', 'search']];
+      const filterKey = JSON.stringify(historyFilters.map(([id]) => document.getElementById(id)?.value?.trim() || ''));
+      if (state.historyFilterKey !== null && state.historyFilterKey !== filterKey) state.page = 1;
+      state.historyFilterKey = filterKey;
+      for (const [id, key] of historyFilters) {
         const value = document.getElementById(id)?.value?.trim();
         if (value) params.set(key, value);
       }

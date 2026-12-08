@@ -1,84 +1,20 @@
-<section id="view-mod9" class="module-section hidden" style="display: flex; flex-direction: column; gap: 16px;">
-            <div class="kpi-grid-4">
-              <div class="kpi-card">
-                <div class="kpi-top"><span class="kpi-label">Cash-in-Hand (1010)</span><span class="badge badge-emerald">Asset Dr</span></div>
-                <div class="kpi-value num fin-val" id="acc-cash-bal">₹0.00</div>
-                <div class="kpi-foot">Counter + Cart Cash Vault</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-top"><span class="kpi-label">HDFC Current Bank (1020)</span><span class="badge badge-sky">Asset Dr</span></div>
-                <div class="kpi-value num fin-val" id="acc-bank-bal">₹0.00</div>
-                <div class="kpi-foot">Reconciled Operating Bank</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-top"><span class="kpi-label">UPI Merchant Pool (1030)</span><span class="badge badge-indigo">Asset Dr</span></div>
-                <div class="kpi-value num fin-val" id="acc-upi-bal">₹0.00</div>
-                <div class="kpi-foot">QR &amp; Digital Settlements</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-top"><span class="kpi-label">Double-Entry Integrity</span><span class="badge badge-emerald">BALANCED</span></div>
-                <div class="kpi-value num fin-val" id="acc-trial-total">₹0.00</div>
-                <div class="kpi-foot num" id="acc-dr-cr-diff">Total Dr = Total Cr (Diff: ₹0) — Accounts backend pending</div>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-header">
-                <div><div class="card-title"><i data-lucide="book-open-check" style="width: 15px; height: 15px; color: var(--sky-600);"></i> Post Double-Entry Journal Voucher (Cash-to-Bank, Loan, Adjustment)</div><div class="card-desc">Enforces strict Debit (Dr) = Credit (Cr) across the Chart of Accounts</div></div>
-              </div>
-              <div class="card-body">
-                <form onsubmit="handleManualJournal(event)" class="form-grid">
-                  <div class="form-group"><label class="form-label">Voucher Preset</label><select id="jv-preset" class="control" onchange="applyJVPreset()"><option value="CASH_BANK">Cash-to-Bank Deposit</option><option value="UPI_BANK">UPI Settlement to Bank</option><option value="LOAN_IN">Equipment Loan Receipt</option><option value="CUSTOM">Custom Dr / Cr Entry</option></select></div>
-                  <div class="form-group"><label class="form-label">Debit Account (Dr +)</label><select id="jv-dr-acc" class="control"></select></div>
-                  <div class="form-group"><label class="form-label">Credit Account (Cr +)</label><select id="jv-cr-acc" class="control"></select></div>
-                  <div class="form-group"><label class="form-label">Amount (₹)</label><input type="number" id="jv-amount" class="control num" min="1" value="25000" required /></div>
-                  <div class="form-group"><label class="form-label">Narration</label><input type="text" id="jv-narration" class="control" value="Cash deposited into HDFC Current A/C" required /></div>
-                  <div class="form-group"><button type="submit" class="btn btn-primary" style="width: 100%;"><i data-lucide="plus-circle" style="width: 14px; height: 14px;"></i> Post Voucher</button></div>
-                </form>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="tab-bar">
-                <button class="tab-btn active" id="m9-tab-gl" onclick="switchM9Tab('gl')">General Ledger &amp; Vouchers</button>
-                <button class="tab-btn" id="m9-tab-tb" onclick="switchM9Tab('tb')">Trial Balance (Dr vs Cr)</button>
-                <button class="tab-btn" id="m9-tab-pl" onclick="switchM9Tab('pl')">Profit &amp; Loss (P&amp;L)</button>
-                <button class="tab-btn" id="m9-tab-bs" onclick="switchM9Tab('bs')">Balance Sheet &amp; Cash Flow</button>
-              </div>
-
-              <div id="m9-panel-gl" class="table-wrap" style="border: none; border-radius: 0;">
-                <table>
-                  <thead>
-                    <tr>
-                      <th class="th-left">Voucher #</th>
-                      <th class="th-left">Date / Source</th>
-                      <th class="th-left">Debit Account (Dr)</th>
-                      <th class="th-left">Credit Account (Cr)</th>
-                      <th class="th-left">Narration</th>
-                      <th class="th-right">Amount (₹)</th>
-                      <th class="th-center">Recon</th>
-                    </tr>
-                  </thead>
-                  <tbody id="m9-gl-body"></tbody>
-                </table>
-              </div>
-
-              <div id="m9-panel-tb" class="table-wrap hidden" style="border: none; border-radius: 0;">
-                <table>
-                  <thead>
-                    <tr>
-                      <th class="th-left">Code</th>
-                      <th class="th-left">Account Head</th>
-                      <th class="th-left">Group</th>
-                      <th class="th-right">Debit (Dr ₹)</th>
-                      <th class="th-right">Credit (Cr ₹)</th>
-                    </tr>
-                  </thead>
-                  <tbody id="m9-tb-body"></tbody>
-                </table>
-              </div>
-
-              <div id="m9-panel-pl" class="card-body hidden"><div class="split-grid-2" id="m9-pl-content"></div></div>
-              <div id="m9-panel-bs" class="card-body hidden"><div class="split-grid-2" id="m9-bs-content"></div></div>
-            </div>
-          </section>
+<section id="view-mod9" class="module-section hidden" style="display:flex;flex-direction:column;gap:16px;">
+  <div class="kpi-grid-4">
+    <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Cash-in-Hand (1010)</span><span class="badge badge-emerald">Asset Dr</span></div><div class="kpi-value num" id="m9-cash">₹0.00</div><div class="kpi-foot">Posted journals only</div></div>
+    <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Bank (1020)</span><span class="badge badge-sky">Asset Dr</span></div><div class="kpi-value num" id="m9-bank">₹0.00</div><div class="kpi-foot">Posted journals only</div></div>
+    <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">UPI Pool (1030)</span><span class="badge badge-indigo">Asset Dr</span></div><div class="kpi-value num" id="m9-upi">₹0.00</div><div class="kpi-foot">Payment method preserved</div></div>
+    <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Trial Balance</span><span class="badge badge-emerald" id="m9-balance-badge">BALANCED</span></div><div class="kpi-value num" id="m9-trial">₹0.00</div><div class="kpi-foot num" id="m9-difference">Debit = Credit</div></div>
+  </div>
+  <div class="card"><div class="card-header"><div><div class="card-title"><i data-lucide="book-open-check"></i> Post Journal Voucher</div><div class="card-desc">Balanced debit and credit lines only. Posted journals are immutable; use reversal.</div></div></div><form class="card-body form-grid" onsubmit="M9.postJournal(event)">
+    <label class="form-group"><span class="form-label">Date</span><input id="m9-entry-date" type="date" class="control" required></label><label class="form-group"><span class="form-label">Source identity</span><input id="m9-source-key" class="control" placeholder="manual-unique-reference" required></label>
+    <label class="form-group"><span class="form-label">Debit account</span><select id="m9-debit-account" class="control" required></select></label><label class="form-group"><span class="form-label">Credit account</span><select id="m9-credit-account" class="control" required></select></label>
+    <label class="form-group"><span class="form-label">Amount</span><input id="m9-amount" type="number" min="0.01" step="0.01" class="control" required></label><label class="form-group"><span class="form-label">Narration</span><input id="m9-narration" class="control" required></label><div class="m7-dialog-actions"><button class="btn btn-primary">Post journal</button></div>
+  </form></div>
+  <div class="card"><div class="card-body form-grid"><label class="form-group"><span class="form-label">From</span><input id="m9-from" type="date" class="control"></label><label class="form-group"><span class="form-label">To</span><input id="m9-to" type="date" class="control"></label><label class="form-group"><span class="form-label">Account</span><select id="m9-account-filter" class="control"><option value="">All accounts</option></select></label><div class="m7-dialog-actions"><button type="button" class="btn btn-outline" onclick="M9.refresh()">Apply filters</button></div></div></div>
+  <div class="card"><div class="tab-bar"><button class="tab-btn active" onclick="M9.tab('ledger',this)">General Ledger</button><button class="tab-btn" onclick="M9.tab('accounts',this)">Chart of Accounts</button><button class="tab-btn" onclick="M9.tab('trial',this)">Trial Balance</button><button class="tab-btn" onclick="M9.tab('pl',this)">Profit &amp; Loss</button><button class="tab-btn" onclick="M9.tab('bs',this)">Balance Sheet</button><button class="tab-btn" onclick="M9.tab('recon',this)">Historical Preview</button></div>
+    <div id="m9-ledger-panel" class="table-wrap"><table><thead><tr><th>Entry</th><th>Date / source</th><th>Narration</th><th>Lines</th><th class="th-right">Amount</th></tr></thead><tbody id="m9-ledger-body"></tbody></table></div>
+    <div id="m9-accounts-panel" class="table-wrap hidden"><table><thead><tr><th>Code</th><th>Account</th><th>Class</th><th>Normal</th><th class="th-right">Balance</th></tr></thead><tbody id="m9-accounts-body"></tbody></table></div>
+    <div id="m9-trial-panel" class="table-wrap hidden"><table><thead><tr><th>Code</th><th>Account</th><th class="th-right">Debit</th><th class="th-right">Credit</th></tr></thead><tbody id="m9-trial-body"></tbody></table></div>
+    <div id="m9-pl-panel" class="card-body hidden"><div id="m9-pl-content"></div></div><div id="m9-bs-panel" class="card-body hidden"><div id="m9-bs-content"></div></div><div id="m9-recon-panel" class="card-body hidden"><div id="m9-recon-content"></div></div>
+  </div>
+</section>

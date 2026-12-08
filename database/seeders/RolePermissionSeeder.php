@@ -41,9 +41,30 @@ class RolePermissionSeeder extends Seeder
             );
         }
 
+        foreach ([
+            ['franchise.view', 'View franchise partners'],
+            ['franchise.manage', 'Manage franchise partners and agreements'],
+            ['franchise.transact', 'Post franchise sales and stock events'],
+            ['franchise.settle', 'Record franchise settlements'],
+        ] as [$slug, $name]) {
+            Permission::query()->updateOrCreate(['slug' => $slug], ['name' => $name, 'module' => 'franchise-partners', 'description' => $name]);
+        }
+
+        foreach ([
+            ['accounting.view', 'View accounting records'],
+            ['accounting.post', 'Post accounting journals'],
+            ['accounting.reverse', 'Reverse posted accounting journals'],
+        ] as [$slug, $name]) {
+            Permission::query()->updateOrCreate(['slug' => $slug], ['name' => $name, 'module' => 'accounts', 'description' => $name]);
+        }
+
         $owner = Role::query()->where('slug', 'business-owner')->first();
         if ($owner) {
             $owner->permissions()->sync(Permission::query()->pluck('id'));
+        }
+        $accounts = Role::query()->where('slug', 'accounts-officer')->first();
+        if ($accounts) {
+            $accounts->permissions()->sync(Permission::query()->whereIn('slug', ['module.accounts.view', 'accounting.view', 'accounting.post', 'accounting.reverse'])->pluck('id'));
         }
     }
 }

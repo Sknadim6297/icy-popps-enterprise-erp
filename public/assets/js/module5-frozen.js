@@ -235,10 +235,32 @@
       }
     },
 
-    openDispatch(type) {
+    async openDispatch(type) {
       this.stickyDispatchKey = this.uuid();
       this.dispatchBusy = false;
       this.setConfirmBusy(false);
+
+      if (type === 'FRANCHISE') {
+        try {
+          const partnerPayload = await this.api('/inventory/franchises/payload');
+          this.payload.franchises = (partnerPayload.franchises || [])
+            .filter((franchise) => franchise.is_active !== false)
+            .map((franchise) => ({
+              id: franchise.id,
+              code: franchise.code,
+              name: franchise.name,
+              partner: franchise.partner,
+              stock_pcs: franchise.stock_pcs,
+              turnover: franchise.turnover,
+              receivable: franchise.receivable,
+              label: `${franchise.code} — ${franchise.name} (${franchise.partner || ''})`,
+            }));
+          this.syncState();
+        } catch (error) {
+          if (typeof toast === 'function') toast('Franchise Load Error', error.message, 'warn');
+          return;
+        }
+      }
 
       const typeEl = document.getElementById('frz-disp-type');
       if (typeEl) typeEl.value = type;
@@ -329,6 +351,7 @@
         toast('Stock Updated', data.message || `Processed ${qty} pcs.`, 'ok');
         if (typeof closeModal === 'function') closeModal('frozen-dispatch-modal');
         if (window.M4?.boot) await window.M4.boot();
+        if (window.M8?.boot) await window.M8.boot();
       } catch (err) {
         toast('Dispatch Failed', err.message, 'warn');
       } finally {

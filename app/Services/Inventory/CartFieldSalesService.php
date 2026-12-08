@@ -20,6 +20,7 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Accounting\AccountingPostingService;
 use App\Services\Procurement\PackagingConverter;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,8 @@ class CartFieldSalesService
     public function __construct(
         protected FrozenWarehouseService $frozenWarehouse,
         protected PackagingConverter $converter,
-        protected AuditLogger $audit
+        protected AuditLogger $audit,
+        protected AccountingPostingService $accounting
     ) {}
 
     public function payload(?int $cartId = null): array
@@ -546,6 +548,20 @@ class CartFieldSalesService
                 $shift->save();
 
                 $this->recordCartMovement('cart_sale', $layer->product_id, -$qty, (float) $layer->unit_cost, $sale, $user, "Sale {$sale->sale_number} {$mode}");
+                $cashAccount = match ($mode) { 'CASH' => '1010', 'UPI' => '1030', default => throw ValidationException::withMessages(['payment_mode' => 'The OTHER payment mode requires an approved accounting mapping.']) };
+                $journalLines = [
+                    ['account_code' => $cashAccount, 'debit' => (string) $sale->sale_amount, 'credit' => '0'],
+                    ['account_code' => '4010', 'debit' => '0', 'credit' => (string) $sale->sale_amount],
+                ];
+                if ((string) $sale->cogs_amount !== '0.00') {
+                    $journalLines[] = ['account_code' => '5010', 'debit' => (string) $sale->cogs_amount, 'credit' => '0'];
+                    $journalLines[] = ['account_code' => '1200', 'debit' => '0', 'credit' => (string) $sale->cogs_amount];
+                }
+                $this->accounting->post([
+                    'entry_date' => $sale->created_at->toDateString(), 'source_type' => CartSale::class, 'source_id' => $sale->id,
+                    'source_key' => 'cart-sale:'.$sale->id, 'narration' => 'Cart '.$sale->sale_number,
+                    'lines' => $journalLines,
+                ], $user);
                 $this->audit->log('cart.sale', "Sold {$qty} pcs from {$cart->vid} ({$mode})", $sale, 'cart-field-sales');
 
                 return $sale;
