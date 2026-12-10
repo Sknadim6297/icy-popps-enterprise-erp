@@ -6,6 +6,7 @@ use App\Enums\GrnStatus;
 use App\Models\AccountingAccount;
 use App\Models\AccountingJournalEntry;
 use App\Models\AccountingJournalLine;
+use App\Models\Expense;
 use App\Models\FranchiseSale;
 use App\Models\FranchiseSettlement;
 use App\Models\FreezingBatch;
@@ -45,6 +46,9 @@ class AccountingPostingService
                 }
                 $account = AccountingAccount::query()->where('code', $line['account_code'])->where('is_active', true)->lockForUpdate()->first();
                 if (! $account) throw ValidationException::withMessages(['lines' => "Account {$line['account_code']} is inactive or unavailable."]);
+                if ($account->code === '5106' && ($data['source_type'] ?? null) === null) {
+                    throw ValidationException::withMessages(['lines' => 'The Salary and incentives account is reserved for source-linked payroll.']);
+                }
                 if ($debit > PHP_INT_MAX - $debitCents || $credit > PHP_INT_MAX - $creditCents) {
                     throw ValidationException::withMessages(['lines' => 'Journal totals exceed the supported amount range.']);
                 }
@@ -188,12 +192,30 @@ class AccountingPostingService
 
     public function reverse(AccountingJournalEntry $entry, array $data, User $user): AccountingJournalEntry
     {
-        return DB::transaction(function () use ($entry, $data, $user): AccountingJournalEntry {
+        return $this->reverseEntry($entry, $data, $user);
+    }
+
+    public function reverseExpense(Expense $expense, array $data, User $user): AccountingJournalEntry
+    {
+        $entry = AccountingJournalEntry::query()->whereKey($expense->journal_entry_id)
+            ->where('source_type', Expense::class)->where('source_id', $expense->id)
+            ->where('source_key', 'expense:'.$expense->id)->first();
+        if (! $entry) {
+            throw ValidationException::withMessages(['expense' => 'The original expense journal is unavailable.']);
+        }
+        return $this->reverseEntry($entry, $data, $user, $expense);
+    }
+
+    private function reverseEntry(AccountingJournalEntry $entry, array $data, User $user, ?Expense $expense = null): AccountingJournalEntry
+    {
+        return DB::transaction(function () use ($entry, $data, $user, $expense): AccountingJournalEntry {
             $locked = AccountingJournalEntry::query()->with('lines')->whereKey($entry->id)->lockForUpdate()->firstOrFail();
             if ($locked->status !== 'POSTED' || $locked->reversal_of_id || $locked->source_type === AccountingJournalEntry::class) {
                 throw ValidationException::withMessages(['journal' => 'This journal is already reversed or is not eligible for reversal.']);
             }
-            if ($locked->source_type !== null || $locked->source_id !== null) {
+            if (($locked->source_type !== null || $locked->source_id !== null)
+                && ($expense === null || $locked->source_type !== Expense::class
+                    || (int) $locked->source_id !== $expense->id || $locked->source_key !== 'expense:'.$expense->id)) {
                 throw ValidationException::withMessages(['journal' => 'Source-linked journals require a reversal through their originating workflow.']);
             }
             $reversal = $this->post([
@@ -204,6 +226,25 @@ class AccountingPostingService
             $locked->status = 'REVERSED'; $locked->reversal_of_id = $reversal->id; $locked->save();
             return $reversal;
         }, 3);
+    }
+
+    public function profitAndLossTotals(): object
+    {
+        $totals = DB::table('accounting_journal_lines as l')
+            ->join('accounting_journal_entries as e', 'e.id', '=', 'l.journal_entry_id')
+            ->join('accounting_accounts as a', 'a.id', '=', 'l.account_id')
+            ->whereIn('e.status', ['POSTED', 'REVERSED'])
+            ->selectRaw("COALESCE(SUM(CASE WHEN a.classification = 'INCOME' OR a.code = '5030' THEN l.credit - l.debit ELSE 0 END), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN a.code = '5010' THEN l.debit - l.credit ELSE 0 END), 0) AS cogs,
+                COALESCE(SUM(CASE WHEN a.classification = 'EXPENSE' AND a.code NOT IN ('5010', '5030') THEN l.debit - l.credit ELSE 0 END), 0) AS operating_expenses,
+                COALESCE(SUM(CASE WHEN a.code = '1010' THEN l.debit - l.credit ELSE 0 END), 0) AS cash,
+                COALESCE(SUM(CASE WHEN a.code = '1020' THEN l.debit - l.credit ELSE 0 END), 0) AS bank,
+                COALESCE(SUM(CASE WHEN a.code = '1030' THEN l.debit - l.credit ELSE 0 END), 0) AS upi")
+            ->first();
+        $totals->gross_profit = bcsub((string) $totals->revenue, (string) $totals->cogs, 2);
+        $totals->net_profit = bcsub($totals->gross_profit, (string) $totals->operating_expenses, 2);
+        $totals->liquidity = bcadd(bcadd((string) $totals->cash, (string) $totals->bank, 2), (string) $totals->upi, 2);
+        return $totals;
     }
 
     public function requireRecognizedGrn(GrnReceipt $receipt): void

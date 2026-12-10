@@ -1,84 +1,76 @@
-<section id="view-mod10" class="module-section hidden" style="display: flex; flex-direction: column; gap: 16px;">
-            <div class="card">
-              <div class="card-header">
-                <div><div class="card-title"><i data-lucide="wallet" style="width: 15px; height: 15px; color: var(--rose-600);"></i> Record Business Expense (All 11 Categories)</div><div class="card-desc">Tracked by Category, Branch, Department, Cart/Asset &amp; Date; auto-posts Double-Entry Voucher to Module 9</div></div>
-                <span class="badge badge-indigo">Syncs to Module 9 P&amp;L</span>
-              </div>
-              <div class="card-body">
-                <form onsubmit="handleAddExpense(event)" style="display: flex; flex-direction: column; gap: 11px;">
-                  <div class="form-grid">
-                    <div class="form-group">
-                      <label class="form-label">Expense Category (11 Heads)</label>
-                      <select id="exp-category" class="control">
-                        <option value="Rent">1. Rent</option>
-                        <option value="Electricity">2. Electricity</option>
-                        <option value="Freezer and equipment maintenance">3. Freezer and equipment maintenance</option>
-                        <option value="Cart charging and battery expenses">4. Cart charging and battery expenses</option>
-                        <option value="Transport and delivery">5. Transport and delivery</option>
-                        <option value="Salary and incentives">6. Salary and incentives</option>
-                        <option value="Marketing and advertising">7. Marketing and advertising</option>
-                        <option value="Packaging and consumables">8. Packaging and consumables</option>
-                        <option value="Office expenses">9. Office expenses</option>
-                        <option value="Franchise support expenses">10. Franchise support expenses</option>
-                        <option value="Miscellaneous expenses">11. Miscellaneous expenses</option>
-                      </select>
-                    </div>
-                    <div class="form-group"><label class="form-label">Branch / Location</label><select id="exp-branch" class="control"><option value="Central Cold Storage (Kolkata)">Central Cold Storage (Kolkata)</option><option value="Ghatal Depot (West Bengal)">Ghatal Depot (West Bengal)</option><option value="Kolkata HQ Counter">Kolkata HQ Counter</option></select></div>
-                    <div class="form-group"><label class="form-label">Department</label><select id="exp-dept" class="control"><option value="Cold Chain & Operations">Cold Chain &amp; Operations</option><option value="Field Cart Fleet">Field Cart Fleet</option><option value="Logistics & Delivery">Logistics &amp; Delivery</option><option value="Sales & Marketing">Sales &amp; Marketing</option><option value="Admin & Office">Admin &amp; Office</option></select></div>
-                    <div class="form-group"><label class="form-label">Cart / Freezer Tag</label><select id="exp-asset" class="control"><option value="General / Branch">General / Branch</option><option value="DEEP FREEZE 1">DEEP FREEZE 1</option><option value="DEEP FREEZE 2">DEEP FREEZE 2</option><option value="UN-FREEZE">UN-FREEZE</option></select></div>
-                  </div>
-                  <div class="form-grid">
-                    <div class="form-group"><label class="form-label">Date</label><input type="date" id="exp-date" class="control" value="2026-12-02" required /></div>
-                    <div class="form-group"><label class="form-label">Amount (₹)</label><input type="number" id="exp-amount" class="control num" min="1" value="1850" required /></div>
-                    <div class="form-group"><label class="form-label">Paid From Account</label><select id="exp-pay-acc" class="control"><option value="Cash-in-Hand">Cash-in-Hand</option><option value="HDFC Current Bank">HDFC Current Bank</option><option value="UPI Merchant Pool">UPI Merchant Pool</option></select></div>
-                    <div class="form-group"><label class="form-label">Remarks / Bill Ref</label><input type="text" id="exp-note" class="control" placeholder="e.g., SPV-KOL-IP001 overnight EV charging" required /></div>
-                    <div class="form-group"><button type="submit" class="btn btn-primary" style="width: 100%;"><i data-lucide="plus" style="width: 14px; height: 14px;"></i> Record Expense</button></div>
-                  </div>
-                </form>
-              </div>
-            </div>
+<section id="view-mod10" class="module-section hidden" style="display:flex;flex-direction:column;gap:16px"
+  data-payload="{{ route('expenses.payload') }}" data-post="{{ route('expenses.post') }}"
+  data-reverse="{{ route('expenses.reverse', ['expense' => '__expense__']) }}">
+  <div class="card" id="exp-entry-card" hidden>
+    <div class="card-header">
+      <div>
+        <div class="card-title"><i data-lucide="wallet" style="width:15px;height:15px;color:var(--rose-600)"></i> Record Business Expense</div>
+        <div class="card-desc">Posted expenses appear in the Module 9 ledger and P&amp;L.</div>
+      </div>
+    </div>
+    <form id="exp-entry" class="card-body" style="display:flex;flex-direction:column;gap:11px">
+      <div class="form-grid">
+        <label class="form-group"><span class="form-label">Expense Category</span><select name="category_id" class="control" required></select></label>
+        <label class="form-group"><span class="form-label">Branch / Location</span><select name="branch_id" class="control" required></select></label>
+        <label class="form-group"><span class="form-label">Department</span><select name="department_id" class="control" required></select></label>
+        <label class="form-group"><span class="form-label">Cart / Freezer Tag</span><select name="asset" class="control"></select></label>
+      </div>
+      <div class="form-grid">
+        <label class="form-group"><span class="form-label">Date</span><input type="date" name="expense_date" class="control" required></label>
+        <label class="form-group"><span class="form-label">Amount (₹)</span><input type="number" name="amount" class="control num" min="0.01" max="999999999999.99" step="0.01" required></label>
+        <label class="form-group"><span class="form-label">Paid From Account</span><select name="payment_account_id" class="control" required></select></label>
+        <label class="form-group"><span class="form-label">Bill Reference</span><input name="bill_reference" class="control" maxlength="120"></label>
+        <label class="form-group"><span class="form-label">Narration</span><input name="narration" class="control" maxlength="450" required></label>
+        <div class="form-group" style="display:flex;gap:8px;align-items:end">
+          <button type="submit" class="btn btn-primary">Record Expense</button>
+          <button type="reset" class="btn btn-outline">Clear</button>
+        </div>
+      </div>
+    </form>
+  </div>
 
-            <div class="card">
-              <div class="card-header">
-                <div><div class="card-title">Category, Branch, Department, Cart &amp; Date-Wise Expense Ledger</div><div class="card-desc" id="m10-summary-line">Filtered Total: ₹0</div></div>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                  <select id="exp-filter-cat" class="control" style="height: 32px; width: auto; font-size: 11px;" onchange="renderModule10()">
-                    <option value="ALL">All 11 Categories</option>
-                    <option value="Rent">Rent</option>
-                    <option value="Electricity">Electricity</option>
-                    <option value="Freezer and equipment maintenance">Freezer &amp; Equipment Maint.</option>
-                    <option value="Cart charging and battery expenses">Cart Charging &amp; Battery</option>
-                    <option value="Transport and delivery">Transport &amp; Delivery</option>
-                    <option value="Salary and incentives">Salary &amp; Incentives</option>
-                    <option value="Marketing and advertising">Marketing &amp; Advertising</option>
-                    <option value="Packaging and consumables">Packaging &amp; Consumables</option>
-                    <option value="Office expenses">Office Expenses</option>
-                    <option value="Franchise support expenses">Franchise Support</option>
-                    <option value="Miscellaneous expenses">Miscellaneous</option>
-                  </select>
-                  <select id="exp-filter-branch" class="control" style="height: 32px; width: auto; font-size: 11px;" onchange="renderModule10()">
-                    <option value="ALL">All Branches</option>
-                    <option value="Central Cold Storage (Kolkata)">Kolkata HQ</option>
-                    <option value="Ghatal Depot (West Bengal)">Ghatal Depot</option>
-                    <option value="Kolkata HQ Counter">Kolkata Counter</option>
-                  </select>
-                </div>
-              </div>
-              <div class="table-wrap" style="border: none; border-radius: 0;">
-                <table>
-                  <thead>
-                    <tr>
-                      <th class="th-left">Date</th>
-                      <th class="th-left">Category</th>
-                      <th class="th-left">Branch &amp; Department</th>
-                      <th class="th-left">Cart / Asset</th>
-                      <th class="th-left">Remarks</th>
-                      <th class="th-left">Paid Via</th>
-                      <th class="th-right">Amount (₹)</th>
-                    </tr>
-                  </thead>
-                  <tbody id="m10-exp-body"></tbody>
-                </table>
-              </div>
-            </div>
-          </section>
+  <div class="card">
+    <div class="card-header">
+      <div><div class="card-title">Expense Ledger</div><div class="card-desc" id="m10-summary-line" aria-live="polite"></div></div>
+    </div>
+    <form id="exp-filters" class="card-body form-grid hidden">
+      <label class="form-group"><span class="form-label">Category</span><select name="category_id" class="control"></select></label>
+      <label class="form-group"><span class="form-label">Branch</span><select name="branch_id" class="control"></select></label>
+      <label class="form-group"><span class="form-label">Department</span><select name="department_id" class="control"></select></label>
+      <label class="form-group"><span class="form-label">Asset</span><select name="asset" class="control"></select></label>
+      <label class="form-group"><span class="form-label">From</span><input type="date" name="from" class="control"></label>
+      <label class="form-group"><span class="form-label">To</span><input type="date" name="to" class="control"></label>
+      <div class="form-group"><button class="btn btn-outline">Apply Filters</button></div>
+    </form>
+    <div class="card-body" id="exp-status" role="status" hidden></div>
+    <div class="table-wrap" style="border:none;border-radius:0">
+      <table>
+        <thead><tr>
+          <th>Voucher / Date</th><th>Category</th><th>Branch &amp; Department</th><th>Cart / Asset</th>
+          <th>Narration / Bill Ref</th><th>Paid Via</th><th class="th-right">Amount (₹)</th><th>Action</th>
+        </tr></thead>
+        <tbody id="m10-exp-body"></tbody>
+      </table>
+    </div>
+    <div class="card-body" id="exp-pages" hidden>
+      <button id="exp-previous" class="btn btn-xs btn-outline" type="button">Previous</button>
+      <span id="exp-page-label" aria-live="polite"></span>
+      <button id="exp-next" class="btn btn-xs btn-outline" type="button">Next</button>
+    </div>
+  </div>
+  <div id="exp-reverse-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="exp-reverse-title">
+    <div class="modal-box">
+      <div class="card-header"><div class="card-title" id="exp-reverse-title">Reverse Expense</div></div>
+      <form id="exp-reversal" class="card-body form-grid">
+        <div id="exp-reverse-voucher" class="callout callout-amber"></div>
+        <label class="form-group"><span class="form-label">Reversal date</span><input type="date" name="reversal_date" class="control" required></label>
+        <label class="form-group" style="grid-column:1/-1"><span class="form-label">Reason</span><textarea name="reason" class="control" maxlength="440" required></textarea></label>
+        <div id="exp-reverse-error" role="status" hidden></div>
+        <div class="m7-dialog-actions">
+          <button type="button" id="exp-reverse-cancel" class="btn btn-outline">Cancel</button>
+          <button type="submit" class="btn btn-danger">Confirm Reversal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>

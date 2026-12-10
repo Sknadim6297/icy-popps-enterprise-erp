@@ -41,7 +41,7 @@
     <div class="top-chip" title="Cash + bank + UPI liquidity">
       <i data-lucide="landmark" style="width: 13px; height: 13px; color: var(--emerald-600);"></i>
       <span>Liquidity</span>
-      <strong id="top-cash-bank">₹0.00</strong>
+      <strong id="top-cash-bank">—</strong>
     </div>
 
     <select id="active-role-select" class="role-select" disabled title="Logged-in session role. Authorization is enforced by the server — this control cannot grant permissions.">

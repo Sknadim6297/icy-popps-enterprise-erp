@@ -1,4 +1,6 @@
-<section id="view-mod1" class="module-section" style="display: flex; flex-direction: column; gap: 16px;">
+<section id="view-mod1" class="module-section" style="display: flex; flex-direction: column; gap: 16px;"
+  data-operating-counts="{{ route('erp.operating-counts') }}"
+  data-financial-summary="{{ auth()->user()->hasPermission('accounting.view') ? route('accounting.profit-and-loss') : '' }}">
             <div class="kpi-grid-4">
               <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Total Revenue</span><span class="kpi-icon" style="background: var(--emerald-50); color: var(--emerald-600);"><i data-lucide="trending-up" style="width: 14px; height: 14px;"></i></span></div>
@@ -13,7 +15,7 @@
               <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Operating Expenses</span><span class="kpi-icon" style="background: var(--rose-50); color: var(--rose-600);"><i data-lucide="wallet" style="width: 14px; height: 14px;"></i></span></div>
                 <div class="kpi-value num fin-val" id="m1-kpi-exp">₹0.00</div>
-                <div class="kpi-foot">11 Expense Heads + Payroll</div>
+                <div class="kpi-foot">Includes posted business expenses</div>
               </div>
               <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Net Profit (Live P&amp;L)</span><span class="kpi-icon" style="background: var(--indigo-50); color: var(--indigo-600);"><i data-lucide="badge-indian-rupee" style="width: 14px; height: 14px;"></i></span></div>
@@ -40,8 +42,8 @@
               </div>
               <div class="kpi-card">
                 <div class="kpi-top"><span class="kpi-label">Cash + UPI + Bank Collection</span><span class="badge badge-emerald">Liquid Funds</span></div>
-                <div class="kpi-value num fin-val" id="m1-kpi-coll">₹0.00</div>
-                <div class="kpi-foot num" id="m1-kpi-collsub">Cash ₹0.00 | Bank ₹0.00 | UPI ₹0.00</div>
+                <div class="kpi-value num fin-val" id="m1-kpi-coll">—</div>
+                <div class="kpi-foot num" id="m1-kpi-collsub">Cash, bank and UPI balances</div>
               </div>
             </div>
 

@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Erp;
 
 use App\Http\Controllers\Controller;
+use App\Models\Cart;
 use App\Models\Company;
+use App\Models\Franchise;
+use Illuminate\Http\JsonResponse;
 use Illuminate\View\View;
 
 class ModuleController extends Controller
@@ -35,6 +38,16 @@ class ModuleController extends Controller
     public function dashboard(): View
     {
         return $this->render('mod1');
+    }
+
+    public function operatingCounts(): JsonResponse
+    {
+        return response()->json([
+            'carts' => Cart::query()->count(),
+            'active_carts' => Cart::query()->where('is_active', true)->where('status', 'active')->count(),
+            'franchises' => Franchise::query()->count(),
+            'active_franchises' => Franchise::query()->where('is_active', true)->count(),
+        ]);
     }
 
     public function show(string $slug): View

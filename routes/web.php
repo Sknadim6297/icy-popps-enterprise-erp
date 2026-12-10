@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Accounting\AccountingController;
+use App\Http\Controllers\Accounting\ExpenseController;
 use App\Http\Controllers\Erp\ModuleController;
 use App\Http\Controllers\Inventory\FreezerController;
 use App\Http\Controllers\Inventory\CartFieldSalesController;
@@ -26,6 +27,7 @@ Route::post('/logout', [LoginController::class, 'destroy'])
 
 Route::middleware('auth')->group(function () {
     Route::get('/', [ModuleController::class, 'dashboard'])->name('erp.dashboard');
+    Route::get('/dashboard/operating-counts', [ModuleController::class, 'operatingCounts'])->name('erp.operating-counts');
     Route::get('/modules/{slug}', [ModuleController::class, 'show'])
         ->where('slug', '[a-z0-9\-]+')
         ->name('erp.module');
@@ -115,9 +117,16 @@ Route::middleware('auth')->group(function () {
 
     Route::prefix('accounting')->name('accounting.')->group(function () {
         Route::get('/payload', [AccountingController::class, 'payload'])->name('payload');
+        Route::get('/profit-and-loss', [AccountingController::class, 'profitAndLoss'])->name('profit-and-loss');
         Route::post('/journals', [AccountingController::class, 'post'])->name('journals.post');
         Route::get('/journals/{journal}/reverse', [AccountingController::class, 'reversePage'])->name('journals.reverse.page');
         Route::post('/journals/{journal}/reverse', [AccountingController::class, 'reverse'])->name('journals.reverse');
+    });
+
+    Route::prefix('expenses')->name('expenses.')->group(function () {
+        Route::get('/payload', [ExpenseController::class, 'payload'])->name('payload');
+        Route::post('/', [ExpenseController::class, 'post'])->name('post');
+        Route::post('/{expense}/reverse', [ExpenseController::class, 'reverse'])->name('reverse');
     });
 
     Route::prefix('master')->name('master.')->group(function () {

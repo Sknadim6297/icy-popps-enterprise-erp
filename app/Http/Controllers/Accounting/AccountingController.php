@@ -20,6 +20,12 @@ class AccountingController extends Controller
         return response()->json($this->accounting->payload($request->only(['from', 'to', 'account_id'])));
     }
 
+    public function profitAndLoss(Request $request): JsonResponse
+    {
+        $this->authorizeAccounting($request, 'view');
+        return response()->json($this->accounting->profitAndLossTotals());
+    }
+
     public function post(Request $request): JsonResponse
     {
         $this->authorizeAccounting($request, 'post');

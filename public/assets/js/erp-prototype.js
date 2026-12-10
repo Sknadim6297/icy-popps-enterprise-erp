@@ -249,6 +249,9 @@ const PCS_PER_PACKET = 36;
       closeUserMenu();
       toggleSidebar(false);
       refreshAll();
+      window.M10?.activate(modKey);
+      void refreshDashboardFinancials();
+      if (modKey === 'mod1') void refreshDashboardOperatingCounts();
       if (modKey === 'mod7' && window.CounterPOS) window.CounterPOS.boot();
       if (window.lucide) lucide.createIcons();
     }
@@ -282,6 +285,9 @@ const PCS_PER_PACKET = 36;
       if (window.M3?.boot) await window.M3.boot();
       if (window.M4?.boot) await window.M4.boot();
       if (window.M5?.boot) await window.M5.boot();
+      window.M10?.activate(state.activeModule);
+      void refreshDashboardFinancials();
+      if (state.activeModule === 'mod1') void refreshDashboardOperatingCounts();
       refreshAll();
     }
 
@@ -303,6 +309,74 @@ const PCS_PER_PACKET = 36;
     /* =========================================================================
        MODULE 1: ADMIN & EXECUTIVE DASHBOARD
        ========================================================================= */
+    let dashboardFinancials = null;
+    let dashboardOperatingCounts = null;
+    let financialRequest = 0;
+    let operatingRequest = 0;
+
+    function renderDashboardFinancials() {
+      const report = dashboardFinancials;
+      const rev = report ? Number(report.revenue) : state.accounts.find(a => a.code === '4010')?.balance || 0;
+      const cogs = state.accounts.find(a => a.code === '5010')?.balance || 0;
+      const opex = report ? Number(report.operating_expenses) : state.accounts.find(a => a.code === '5020')?.balance || 0;
+      const grossProfit = report ? Number(report.gross_profit) : rev - cogs;
+      const netProfit = report ? Number(report.net_profit) : grossProfit - opex;
+
+      document.getElementById('m1-kpi-rev').textContent = fmtINR(rev);
+      document.getElementById('m1-kpi-gp').textContent = fmtINR(grossProfit);
+      document.getElementById('m1-kpi-gp-margin').textContent = `Margin: ${rev > 0 ? ((grossProfit / rev) * 100).toFixed(1) : 0}% (Rev − COGS)`;
+      document.getElementById('m1-kpi-exp').textContent = fmtINR(opex);
+      document.getElementById('m1-kpi-np').textContent = fmtINR(netProfit);
+      const liquidity = report ? fmtINR(report.liquidity) : '—';
+      document.getElementById('top-cash-bank').textContent = liquidity;
+      document.getElementById('m1-kpi-coll').textContent = liquidity;
+      document.getElementById('m1-kpi-collsub').textContent = report
+        ? `Cash ${fmtINR(report.cash)} | Bank ${fmtINR(report.bank)} | UPI ${fmtINR(report.upi)}`
+        : 'Cash, bank and UPI balances unavailable';
+    }
+
+    async function refreshDashboardFinancials() {
+      const url = document.getElementById('view-mod1')?.dataset.financialSummary;
+      if (!url) return;
+      const revision = ++financialRequest;
+      try {
+        const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (![401, 403].includes(response.status) && !response.ok) return;
+        const report = response.ok ? await response.json() : null;
+        if (revision !== financialRequest) return;
+        dashboardFinancials = report;
+        renderDashboardFinancials();
+      } catch {
+        // Keep the last report if the connection is temporarily unavailable.
+      }
+    }
+    window.refreshDashboardFinancials = refreshDashboardFinancials;
+
+    async function refreshDashboardOperatingCounts() {
+      const url = document.getElementById('view-mod1')?.dataset.operatingCounts;
+      if (!url) return;
+      const revision = ++operatingRequest;
+      try {
+        const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!response.ok) return;
+        const counts = await response.json();
+        if (revision !== operatingRequest) return;
+        dashboardOperatingCounts = counts;
+        renderDashboardOperatingCounts();
+      } catch {
+        // Keep the last counts if the connection is temporarily unavailable.
+      }
+    }
+
+    function renderDashboardOperatingCounts() {
+      if (!dashboardOperatingCounts || !document.getElementById('m1-cart-count')) return;
+      const { carts, active_carts, franchises, active_franchises } = dashboardOperatingCounts;
+      document.getElementById('m1-cart-count').textContent = `${carts} registered vehicles`;
+      document.getElementById('m1-active-cart-count').textContent = `${active_carts} active`;
+      document.getElementById('m1-franchise-count').textContent = `${franchises} registered outlets`;
+      document.getElementById('m1-active-franchise-count').textContent = `${active_franchises} active`;
+    }
+
     function renderModule1() {
       const header = syncInventoryHeaderKpis();
       const liqPcs = header.liquid_pcs;
@@ -314,23 +388,12 @@ const PCS_PER_PACKET = 36;
         return s + (pcs * rate);
       }, 0);
 
-      const rev = state.accounts.find(a => a.code === '4010')?.balance || 0;
-      const cogs = state.accounts.find(a => a.code === '5010')?.balance || 0;
-      const opex = state.accounts.find(a => a.code === '5020')?.balance || 0;
-      const grossProfit = rev - cogs;
-      const netProfit = grossProfit - opex;
-
-      const cash = state.accounts.find(a => a.code === '1010')?.balance || 0;
-      const bank = state.accounts.find(a => a.code === '1020')?.balance || 0;
-      const upi = state.accounts.find(a => a.code === '1030')?.balance || 0;
       const franAR = state.franchises.reduce((s, f) => s + f.receivable, 0);
       const supAP = state.suppliers.reduce((s, x) => s + x.payable, 0);
 
       const pendingPOs = state.purchaseOrders.filter(p => p.status === 'Pending Approval');
       const pendingGov = state.governanceApprovals.filter(g => g.status === 'Pending');
       const totalApprovals = pendingPOs.length + pendingGov.length;
-
-      document.getElementById('top-cash-bank').textContent = fmtINR(cash + bank + upi);
 
       document.getElementById('sb-pos').textContent = state.purchaseOrders.length;
       // Low-stock badge: use Module 3 aggregated product totals vs reorder_level (never hardcode 500 / per-layer counts).
@@ -346,11 +409,7 @@ const PCS_PER_PACKET = 36;
       document.getElementById('sb-rec').textContent = `${state.candidates.filter(c => !c.converted).length} Leads`;
       document.getElementById('sb-approvals').textContent = totalApprovals;
 
-      document.getElementById('m1-kpi-rev').textContent = fmtINR(rev);
-      document.getElementById('m1-kpi-gp').textContent = fmtINR(grossProfit);
-      document.getElementById('m1-kpi-gp-margin').textContent = `Margin: ${rev > 0 ? ((grossProfit / rev) * 100).toFixed(1) : 0}% (Rev − Liquid COGS)`;
-      document.getElementById('m1-kpi-exp').textContent = fmtINR(opex);
-      document.getElementById('m1-kpi-np').textContent = fmtINR(netProfit);
+      renderDashboardFinancials();
 
       document.getElementById('m1-kpi-stkval').textContent = fmtINR(liqVal + frzVal);
       document.getElementById('m1-kpi-stkpcs').textContent = `${(liqPcs + frzPcs).toLocaleString('en-IN')} pcs (${convertUnits(liqPcs + frzPcs).boxesText})`;
@@ -358,8 +417,6 @@ const PCS_PER_PACKET = 36;
       document.getElementById('m1-kpi-wastepcs').textContent = `${Number(state.wastagePcs || 0).toLocaleString('en-IN')} pcs (GRN + Freezing + Melt)`;
       document.getElementById('m1-kpi-out').textContent = fmtINR(supAP - franAR);
       document.getElementById('m1-kpi-outsub').textContent = `Franchise A/R: ${fmtINR(franAR)} | Sup A/P: ${fmtINR(supAP)}`;
-      document.getElementById('m1-kpi-coll').textContent = fmtINR(cash + bank + upi);
-      document.getElementById('m1-kpi-collsub').textContent = `Cash ${fmtINR(cash)} | Bank ${fmtINR(bank)} | UPI ${fmtINR(upi)}`;
 
       const masterBody = document.getElementById('m1-master-body');
       if (masterBody) {
@@ -367,13 +424,13 @@ const PCS_PER_PACKET = 36;
           || (window.state?.frozenZones?.length)
           || 0;
         const frzN = (window.M4?.payload?.freezers?.length) || state.freezers.length || 0;
-        const franN = (window.M5?.payload?.franchises?.length) || state.franchises.length || 0;
         masterBody.innerHTML = `
           <tr><td class="td-left"><span class="badge badge-sky">Product Catalog</span></td><td class="td-left">${skuN} products / SKUs from master database</td><td class="td-right">Live</td><td class="td-center"><span class="badge badge-emerald">DB</span></td></tr>
           <tr><td class="td-left"><span class="badge badge-indigo">Storage Zones</span></td><td class="td-left">${frzN} freezer / ambient units</td><td class="td-right">${frzPcs.toLocaleString('en-IN')} live pcs</td><td class="td-center"><span class="badge badge-emerald">DB</span></td></tr>
-          <tr><td class="td-left"><span class="badge badge-amber">Cart Vehicles</span></td><td class="td-left">Module 6 pending — no cart fleet records</td><td class="td-right">0 Active Routes</td><td class="td-center"><span class="badge badge-slate">Pending</span></td></tr>
-          <tr><td class="td-left"><span class="badge badge-emerald">Franchise Outlets</span></td><td class="td-left">${franN} allocation outlets (Mod5 seed / Mod8 CRM pending)</td><td class="td-right">${franN} listed</td><td class="td-center"><span class="badge badge-emerald">DB</span></td></tr>
+          <tr><td class="td-left"><span class="badge badge-amber">Cart Vehicles</span></td><td class="td-left" id="m1-cart-count">—</td><td class="td-right" id="m1-active-cart-count">—</td><td class="td-center"><span class="badge badge-emerald">DB</span></td></tr>
+          <tr><td class="td-left"><span class="badge badge-emerald">Franchise Outlets</span></td><td class="td-left" id="m1-franchise-count">—</td><td class="td-right" id="m1-active-franchise-count">—</td><td class="td-center"><span class="badge badge-emerald">DB</span></td></tr>
         `;
+        renderDashboardOperatingCounts();
       }
 
       const qBox = document.getElementById('m1-approval-list');
@@ -1434,47 +1491,6 @@ const PCS_PER_PACKET = 36;
     }
 
     /* =========================================================================
-       MODULE 10: EXPENSE & COST MANAGEMENT
-       ========================================================================= */
-    function handleAddExpense(e) {
-      e.preventDefault();
-      return blockUnimplemented('Module 10 Expense & Cost');
-      e.preventDefault();
-      const category = document.getElementById('exp-category').value;
-      const branch = document.getElementById('exp-branch').value;
-      const dept = document.getElementById('exp-dept').value;
-      const asset = document.getElementById('exp-asset').value;
-      const date = document.getElementById('exp-date').value;
-      const amount = Math.max(1, Number(document.getElementById('exp-amount').value) || 0);
-      const payAcc = document.getElementById('exp-pay-acc').value;
-      const note = document.getElementById('exp-note').value.trim();
-      state.expenses.unshift({ id: `EXP-${301 + state.expenses.length}`, date, category, branch, dept, asset, note, payAcc, amount });
-      postDoubleEntry('Mod 10 Expense', 'Operating & Payroll Expenses', payAcc, amount, `${category} (${branch}) — ${note}`);
-      addAudit(state.activeRole, `Recorded ${category} expense of ${fmtINR(amount)} (${branch} / ${asset}) → posted to Module 9 P&L.`);
-      toast('Expense Recorded', `${fmtINR(amount)} logged & posted to Double-Entry Ledger.`, 'ok');
-      refreshAll();
-    }
-
-    function renderModule10() {
-      const fCat = document.getElementById('exp-filter-cat').value;
-      const fBr = document.getElementById('exp-filter-branch').value;
-      const rows = state.expenses.filter(x => (fCat === 'ALL' || x.category === fCat) && (fBr === 'ALL' || x.branch === fBr));
-      const sum = rows.reduce((s, r) => s + r.amount, 0);
-      document.getElementById('m10-summary-line').textContent = `Showing ${rows.length} expense voucher(s) • Filtered Total: ${fmtINR(sum)}`;
-      document.getElementById('m10-exp-body').innerHTML = rows.map(r => `
-        <tr>
-          <td class="td-left num">${r.date}</td>
-          <td class="td-left"><span class="badge badge-amber">${r.category}</span></td>
-          <td class="td-left"><strong>${r.branch}</strong><div style="font-size:11px;color:var(--text-muted);">${r.dept}</div></td>
-          <td class="td-left num">${r.asset}</td>
-          <td class="td-left" style="white-space:normal;">${r.note}</td>
-          <td class="td-left">${r.payAcc}</td>
-          <td class="td-right" style="color:var(--rose-600);"><strong>${fmtINR(r.amount)}</strong></td>
-        </tr>
-      `).join('');
-    }
-
-    /* =========================================================================
        MODULE 11: HR & EMPLOYEE MANAGEMENT
        ========================================================================= */
     function renderModule11() {
@@ -1890,7 +1906,6 @@ const PCS_PER_PACKET = 36;
       renderModule6();
       renderModule8();
       renderModule9();
-      renderModule10();
       renderModule11();
       renderModule12();
       renderModule13();
@@ -1955,6 +1970,8 @@ const PCS_PER_PACKET = 36;
         switchModule(bootModule, { skipHistory: true });
       } else {
         refreshAll();
+        void refreshDashboardFinancials();
+        void refreshDashboardOperatingCounts();
       }
       if (window.lucide) lucide.createIcons();
     };

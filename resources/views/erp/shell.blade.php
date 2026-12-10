@@ -48,4 +48,5 @@
   <script src="{{ asset('assets/js/module7-pos.js') }}"></script>
   <script src="{{ asset('assets/js/module8-franchise.js') }}"></script>
   <script src="{{ asset('assets/js/module9-accounting.js') }}"></script>
+  <script src="{{ asset('assets/js/module10-expenses.js') }}"></script>
 @endsection
